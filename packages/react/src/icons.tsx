@@ -3,6 +3,7 @@ import type { SVGPathItem } from "kui-icons";
 import {
   Bold,
   Code,
+  CodeXml,
   Heading1,
   Heading2,
   Heading3,
@@ -30,6 +31,7 @@ const iconMap: Record<ToolbarIconName, SVGPathItem[]> = {
   Underline,
   Strikethrough,
   Code,
+  CodeXml,
   Heading1,
   Heading2,
   Heading3,

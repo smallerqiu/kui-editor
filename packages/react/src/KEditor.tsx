@@ -17,6 +17,8 @@ import {
   createEditorExtensions,
   DEFAULT_IMAGE_ACCEPT,
   getCharacterCount,
+  getCodeBlockInfo,
+  getCodeLanguageOptions,
   getDefaultToolbar,
   getLinkDraft,
   getLinkInfo,
@@ -25,11 +27,13 @@ import {
   getToolbarItemState,
   resolveLocale,
   resolveToolbar,
+  setCodeBlockLanguage,
   submitLink,
   tableActions,
   uploadImages,
   type Editor,
   type EditorChangePayload,
+  type EditorHighlighter,
   type EditorImageUploadHandler,
   type EditorLocaleInput,
   type EditorOutputFormat,
@@ -78,6 +82,11 @@ export interface KEditorProps {
   maxSize?: number;
   /** Allow handling several images from one pick/paste/drop. Defaults to true. */
   multiple?: boolean;
+  /**
+   * Custom syntax highlighter for code blocks. Omit for the built-in tokenizer.
+   * Read when the editor is created; changing it later requires a remount.
+   */
+  highlight?: EditorHighlighter;
   /** Called for each rejected or failed image file; other files in the same batch still upload. */
   onUploadError?: (error: EditorUploadError) => void;
   onChange?: (value: string | JSONContent, payload: EditorChangePayload) => void;
@@ -121,6 +130,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     autofocus = false,
     immediatelyRender,
     upload,
+    highlight,
     accept,
     multiple = true,
     className,
@@ -147,8 +157,9 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
       createEditorExtensions({
         placeholder: latest.current.placeholder ?? resolveLocale(latest.current.locale).placeholder,
         maxLength,
+        highlighter: highlight,
       }),
-    [props.placeholder, props.locale, maxLength],
+    [props.placeholder, props.locale, maxLength, highlight],
   );
 
   const emitChange = useCallback((current: Editor) => {
@@ -409,6 +420,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     toolbar === undefined ? getDefaultToolbar({ imageUpload: !!upload }) : toolbar,
   );
   const tableInfo = editor ? getTableInfo(editor) : null;
+  const codeInfo = editor ? getCodeBlockInfo(editor) : null;
   const count = editor ? getCharacterCount(editor) : 0;
   const limitReached = !!maxLength && count >= maxLength;
   const showFooter = showCount || !!maxLength;
@@ -477,6 +489,26 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
               </button>
             );
           })}
+        </div>
+      )}
+      {editor && codeInfo && !(readOnly || disabled) && (
+        <div className="k-editor-code-bar" role="toolbar" aria-label={locale.codeBar}>
+          <span className="k-editor-code-label">{locale.codeLanguage}</span>
+          <select
+            className="k-editor-code-language"
+            data-code-language
+            aria-label={locale.codeLanguage}
+            value={codeInfo.language}
+            onChange={(event) => {
+              setCodeBlockLanguage(editor, event.target.value);
+            }}
+          >
+            {getCodeLanguageOptions(codeInfo.language).map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
         </div>
       )}
       {upload && (

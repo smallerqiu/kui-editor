@@ -28,7 +28,7 @@ describe("KEditor (Vue)", () => {
     await nextTick();
     await nextTick();
     expect(wrapper.find(".k-editor-toolbar").exists()).toBe(true);
-    expect(wrapper.findAll(".k-editor-toolbar-group")).toHaveLength(7);
+    expect(wrapper.findAll(".k-editor-toolbar-group")).toHaveLength(8);
     expect(wrapper.find('button[aria-label="表格"]').exists()).toBe(true);
     expect(wrapper.find('button[aria-label="加粗"]').exists()).toBe(true);
     expect(wrapper.find('[role="toolbar"]').attributes("aria-label")).toBe("格式工具栏");
@@ -277,7 +277,7 @@ describe("KEditor image upload (Vue)", () => {
     const plain = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
     await flush();
     expect(plain.find('button[aria-label="图片"]').exists()).toBe(false);
-    expect(plain.findAll(".k-editor-toolbar-group")).toHaveLength(7);
+    expect(plain.findAll(".k-editor-toolbar-group")).toHaveLength(8);
     expect(plain.find("input.k-editor-file-input").exists()).toBe(false);
 
     const withUpload = mountEditor({
@@ -287,7 +287,7 @@ describe("KEditor image upload (Vue)", () => {
     });
     await flush();
     expect(withUpload.find('button[aria-label="图片"]').exists()).toBe(true);
-    expect(withUpload.findAll(".k-editor-toolbar-group")).toHaveLength(8);
+    expect(withUpload.findAll(".k-editor-toolbar-group")).toHaveLength(9);
     const input = withUpload.find("input.k-editor-file-input");
     expect(input.exists()).toBe(true);
     expect(input.attributes("accept")).toBe("image/*");
@@ -502,5 +502,117 @@ describe("KEditor table (Vue)", () => {
     const handle = await ready(wrapper);
     await selectText(handle, "only");
     expect(wrapper.find(".k-editor-table-bar").exists()).toBe(false);
+  });
+});
+
+describe("KEditor code block (Vue)", () => {
+  const ready = async (wrapper: ReturnType<typeof mountEditor>) => {
+    await nextTick();
+    await nextTick();
+    return wrapper.vm as unknown as KEditorHandle;
+  };
+
+  const selectText = async (handle: KEditorHandle, text: string) => {
+    let found = -1;
+    handle.editor!.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === text) found = pos + 1;
+    });
+    handle.editor!.commands.setTextSelection(found);
+    await nextTick();
+  };
+
+  it("renders highlighted tokens and lets the language bar change language", async () => {
+    const content = '<pre><code class="language-javascript">const answer = 42;</code></pre>';
+    const wrapper = mountEditor({ modelValue: undefined, defaultValue: content });
+    const handle = await ready(wrapper);
+    expect(wrapper.find(".ProseMirror .k-editor-token-keyword").text()).toBe("const");
+    expect(wrapper.find(".ProseMirror .k-editor-token-number").text()).toBe("42");
+    expect(handle.getHTML()).toBe(content);
+
+    const bar = wrapper.find(".k-editor-code-bar");
+    expect(bar.exists()).toBe(true);
+    expect(bar.attributes("role")).toBe("toolbar");
+    expect(bar.attributes("aria-label")).toBe("代码块设置");
+    expect(bar.find(".k-editor-code-label").text()).toBe("语言");
+
+    const select = wrapper.find("select.k-editor-code-language");
+    expect(select.exists()).toBe(true);
+    expect(select.attributes("aria-label")).toBe("语言");
+    expect((select.element as HTMLSelectElement).value).toBe("javascript");
+    expect(select.findAll("option").map((option) => option.text())).toEqual([
+      "Plain text",
+      "JavaScript",
+      "TypeScript",
+      "HTML",
+      "CSS",
+      "JSON",
+      "Bash",
+      "Python",
+    ]);
+
+    await select.setValue("python");
+    await nextTick();
+    expect(handle.getHTML()).toContain(
+      '<pre><code class="language-python">const answer = 42;</code></pre>',
+    );
+    expect(wrapper.find(".ProseMirror .k-editor-token-keyword").exists()).toBe(false);
+    expect(wrapper.find(".ProseMirror .k-editor-token-number").text()).toBe("42");
+    expect((select.element as HTMLSelectElement).value).toBe("python");
+    expect(wrapper.emitted("update:modelValue")?.at(-1)?.[0]).toContain('class="language-python"');
+  });
+
+  it("toggles a code block from the toolbar", async () => {
+    const wrapper = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
+    const handle = await ready(wrapper);
+    handle.editor!.commands.selectAll();
+    await nextTick();
+
+    const button = wrapper.find('button[aria-label="代码块"]');
+    expect(button.exists()).toBe(true);
+    await button.trigger("click");
+    await nextTick();
+
+    expect(handle.getHTML()).toContain("<pre><code>hello</code></pre>");
+    await selectText(handle, "hello");
+    expect(wrapper.find(".k-editor-code-bar").exists()).toBe(true);
+    expect(wrapper.find('button[aria-label="代码块"]').classes()).toContain("is-active");
+    expect(wrapper.find('button[aria-label="代码块"]').attributes("aria-pressed")).toBe("true");
+  });
+
+  it("hides the code bar in read-only and disabled states but keeps highlights", async () => {
+    const content = '<pre><code class="language-javascript">const a = 1;</code></pre>';
+    const readOnly = mountEditor({ modelValue: undefined, defaultValue: content, readOnly: true });
+    await ready(readOnly);
+    await selectText(readOnly.vm as unknown as KEditorHandle, "const a = 1;");
+    expect(readOnly.find(".k-editor-code-bar").exists()).toBe(false);
+    expect(readOnly.find(".ProseMirror .k-editor-token-keyword").text()).toBe("const");
+
+    const disabled = mountEditor({ modelValue: undefined, defaultValue: content, disabled: true });
+    await ready(disabled);
+    await selectText(disabled.vm as unknown as KEditorHandle, "const a = 1;");
+    expect(disabled.find(".k-editor-code-bar").exists()).toBe(false);
+  });
+
+  it("supports custom highlighters and shows unknown languages as options", async () => {
+    const rust = mountEditor({
+      modelValue: undefined,
+      defaultValue: '<pre><code class="language-rust">fn main() {}</code></pre>',
+    });
+    const rustHandle = await ready(rust);
+    await selectText(rustHandle, "fn main() {}");
+    const select = rust.find("select.k-editor-code-language");
+    expect((select.element as HTMLSelectElement).value).toBe("rust");
+    expect(select.findAll("option").at(-1)?.text()).toBe("rust");
+
+    const custom = mountEditor({
+      modelValue: undefined,
+      defaultValue: '<pre><code class="language-javascript">hello</code></pre>',
+      highlight: (code: string, language: string) =>
+        language === "javascript"
+          ? [{ text: code, type: "keyword" }]
+          : [{ text: code, type: "plain" }],
+    });
+    await ready(custom);
+    expect(custom.find(".ProseMirror .k-editor-token-keyword").text()).toBe("hello");
   });
 });

@@ -3,6 +3,8 @@ import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
 import { TableKit } from "@tiptap/extension-table";
 import { CharacterCount, Placeholder } from "@tiptap/extensions";
+import { CodeHighlight } from "./code-highlight";
+import type { EditorHighlighter } from "./highlight";
 
 // Re-export the extension option types so the `@tiptap/core` command augmentation
 // (undo/redo, characterCount storage, ...) is loaded in every consumer project.
@@ -28,17 +30,20 @@ export interface EditorPresetOptions {
   placeholder?: string;
   /** Maximum character count. When set, input beyond the limit is blocked by CharacterCount. */
   maxLength?: number;
+  /** Custom syntax highlighter for code blocks; defaults to the built-in tokenizer. */
+  highlighter?: EditorHighlighter;
 }
 
 /**
  * The single extension list used by both the Vue and React shells.
  * StarterKit v3 already bundles bold, italic, underline, strike, code, heading, link,
  * blockquote, lists, code block, horizontal rule and undo/redo.
+ * CodeHighlight paints syntax colors on code blocks as decorations (schema unchanged).
  * Image is added explicitly (block-level, `<img src alt title>`), with base64 sources disabled.
  * TableKit adds table/tableRow/tableHeader/tableCell (fixed layout, no drag handles).
  */
 export function createEditorExtensions(options: EditorPresetOptions = {}): Extensions {
-  const { placeholder = "", maxLength } = options;
+  const { placeholder = "", maxLength, highlighter } = options;
 
   return [
     StarterKit.configure({
@@ -66,5 +71,6 @@ export function createEditorExtensions(options: EditorPresetOptions = {}): Exten
     CharacterCount.configure({
       limit: maxLength && maxLength > 0 ? maxLength : null,
     }),
+    CodeHighlight.configure({ highlighter }),
   ];
 }

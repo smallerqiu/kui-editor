@@ -10,6 +10,7 @@ export type ToolbarItemName =
   | "underline"
   | "strike"
   | "code"
+  | "codeBlock"
   | "heading1"
   | "heading2"
   | "heading3"
@@ -23,7 +24,7 @@ export type ToolbarItemName =
   | "clearFormat";
 
 export type ToolbarGroupName =
-  "history" | "mark" | "heading" | "list" | "link" | "insert" | "table" | "clear";
+  "history" | "mark" | "block" | "heading" | "list" | "link" | "insert" | "table" | "clear";
 
 export type ToolbarIconName =
   | "Undo"
@@ -33,6 +34,7 @@ export type ToolbarIconName =
   | "Underline"
   | "Strikethrough"
   | "Code"
+  | "CodeXml"
   | "Heading1"
   | "Heading2"
   | "Heading3"
@@ -65,6 +67,8 @@ export type ToolbarLabelKey = Exclude<
   | "tableDeleteRow"
   | "tableDeleteColumn"
   | "tableDelete"
+  | "codeBar"
+  | "codeLanguage"
 >;
 
 export interface ToolbarContext {
@@ -170,6 +174,16 @@ export const toolbarItems: Record<ToolbarItemName, ToolbarItemDescriptor> = {
   underline: markItem("underline", "Underline"),
   strike: markItem("strike", "Strikethrough"),
   code: markItem("code", "Code"),
+  codeBlock: {
+    name: "codeBlock",
+    group: "block",
+    icon: "CodeXml",
+    labelKey: "codeBlock",
+    run: (editor) => {
+      editor.chain().focus().toggleCodeBlock().run();
+    },
+    isActive: (editor) => editor.isActive("codeBlock"),
+  },
   heading1: headingItem(1),
   heading2: headingItem(2),
   heading3: headingItem(3),
@@ -261,6 +275,7 @@ export const DEFAULT_TOOLBAR: ToolbarItemName[] = [
   "underline",
   "strike",
   "code",
+  "codeBlock",
   "heading1",
   "heading2",
   "heading3",

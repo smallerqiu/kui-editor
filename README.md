@@ -65,34 +65,35 @@ export function Demo() {
 
 ### Props
 
-| 名称                                            | 类型                                                             | 默认值          | 说明                                                                       |
-| ----------------------------------------------- | ---------------------------------------------------------------- | --------------- | -------------------------------------------------------------------------- |
-| `v-model` (Vue) / `value` (React)               | `string \| JSONContent`                                          | —               | 受控值，格式由 `format` 决定                                               |
-| `defaultValue`                                  | `string \| JSONContent`                                          | —               | 非受控初始内容                                                             |
-| `format`                                        | `"html" \| "json"`                                               | `"html"`        | 值格式；两份输出始终同时可得（见 `onChange` payload）                      |
-| `placeholder`                                   | `string`                                                         | locale 默认文案 | 空文档占位提示                                                             |
-| `readOnly`                                      | `boolean`                                                        | `false`         | 只读：隐藏工具栏，内容不可编辑                                             |
-| `disabled`                                      | `boolean`                                                        | `false`         | 禁用：置灰，工具栏按钮全部禁用                                             |
-| `maxLength`                                     | `number`                                                         | —               | 字数上限（CharacterCount 拦截输入），设置后自动显示计数                    |
-| `toolbar`                                       | `ToolbarItemName[] \| false`                                     | 全部（见下）    | 工具栏项与顺序，`false` 隐藏工具栏；未传时配置了 `upload` 才带 `image`     |
-| `showCount`                                     | `boolean`                                                        | `false`         | 显示底部字符计数                                                           |
-| `locale`                                        | `"zh-CN" \| "en-US" \| Partial<EditorLocale>`                    | `"zh-CN"`       | 语言包，可局部覆盖                                                         |
-| `autofocus`                                     | `boolean`                                                        | `false`         | 挂载后聚焦到末尾                                                           |
-| `requestLink`                                   | `(editor, currentHref) => void`                                  | 内置链接面板    | 自定义链接编辑逻辑；传入后替换内置面板                                     |
-| `upload`                                        | `(file, { signal }) => Promise<string \| { src, alt?, title? }>` | —               | 图片上传适配器；配置后默认工具栏自动出现「图片」，并启用粘贴/拖拽图片上传  |
-| `accept`                                        | `string`                                                         | `"image/*"`     | 图片选择与校验规则，同 kui Upload：`image/*`、`.png`、`image/png` 逗号分隔 |
-| `maxSize`                                       | `number`                                                         | —               | 单张图片大小上限（KB），同 kui Upload                                      |
-| `multiple`                                      | `boolean`                                                        | `true`          | 一次选择/粘贴/拖拽是否处理多张图片                                         |
-| `onUploadError` (React) / `@upload-error` (Vue) | `(error: EditorUploadError) => void`                             | —               | 每个被拒绝或失败的文件回调一次；`error = { file, reason, error? }`         |
-| `onChange` (React) / `@change` (Vue)            | `(value, payload) => void`                                       | —               | `payload = { html, json, text, editor }`                                   |
-| `onFocus` / `onBlur` / `onReady`                | 事件或回调                                                       | —               | 与 kui 现有事件约定一致                                                    |
-| `immediatelyRender`                             | `boolean`                                                        | 浏览器 `true`   | React 仅此一家：SSR（Next.js）传 `false`                                   |
+| 名称                                            | 类型                                                             | 默认值          | 说明                                                                                                  |
+| ----------------------------------------------- | ---------------------------------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------- |
+| `v-model` (Vue) / `value` (React)               | `string \| JSONContent`                                          | —               | 受控值，格式由 `format` 决定                                                                          |
+| `defaultValue`                                  | `string \| JSONContent`                                          | —               | 非受控初始内容                                                                                        |
+| `format`                                        | `"html" \| "json"`                                               | `"html"`        | 值格式；两份输出始终同时可得（见 `onChange` payload）                                                 |
+| `placeholder`                                   | `string`                                                         | locale 默认文案 | 空文档占位提示                                                                                        |
+| `readOnly`                                      | `boolean`                                                        | `false`         | 只读：隐藏工具栏，内容不可编辑                                                                        |
+| `disabled`                                      | `boolean`                                                        | `false`         | 禁用：置灰，工具栏按钮全部禁用                                                                        |
+| `maxLength`                                     | `number`                                                         | —               | 字数上限（CharacterCount 拦截输入），设置后自动显示计数                                               |
+| `toolbar`                                       | `ToolbarItemName[] \| false`                                     | 全部（见下）    | 工具栏项与顺序，`false` 隐藏工具栏；未传时配置了 `upload` 才带 `image`                                |
+| `showCount`                                     | `boolean`                                                        | `false`         | 显示底部字符计数                                                                                      |
+| `locale`                                        | `"zh-CN" \| "en-US" \| Partial<EditorLocale>`                    | `"zh-CN"`       | 语言包，可局部覆盖                                                                                    |
+| `autofocus`                                     | `boolean`                                                        | `false`         | 挂载后聚焦到末尾                                                                                      |
+| `requestLink`                                   | `(editor, currentHref) => void`                                  | 内置链接面板    | 自定义链接编辑逻辑；传入后替换内置面板                                                                |
+| `upload`                                        | `(file, { signal }) => Promise<string \| { src, alt?, title? }>` | —               | 图片上传适配器；配置后默认工具栏自动出现「图片」，并启用粘贴/拖拽图片上传                             |
+| `accept`                                        | `string`                                                         | `"image/*"`     | 图片选择与校验规则，同 kui Upload：`image/*`、`.png`、`image/png` 逗号分隔                            |
+| `maxSize`                                       | `number`                                                         | —               | 单张图片大小上限（KB），同 kui Upload                                                                 |
+| `multiple`                                      | `boolean`                                                        | `true`          | 一次选择/粘贴/拖拽是否处理多张图片                                                                    |
+| `onUploadError` (React) / `@upload-error` (Vue) | `(error: EditorUploadError) => void`                             | —               | 每个被拒绝或失败的文件回调一次；`error = { file, reason, error? }`                                    |
+| `highlight`                                     | `(code: string, language: string) => HighlightToken[]`           | 内置分词器      | 代码块高亮器；内置覆盖常见 8 种语言，可用 `fromHighlightJs(hljs)` 适配 highlight.js；创建编辑器时读取 |
+| `onChange` (React) / `@change` (Vue)            | `(value, payload) => void`                                       | —               | `payload = { html, json, text, editor }`                                                              |
+| `onFocus` / `onBlur` / `onReady`                | 事件或回调                                                       | —               | 与 kui 现有事件约定一致                                                                               |
+| `immediatelyRender`                             | `boolean`                                                        | 浏览器 `true`   | React 仅此一家：SSR（Next.js）传 `false`                                                              |
 
 Vue 额外支持 `v-model` 与 `@update:modelValue`；React 的值组件遵循 `MIGRATION_CHECKLIST.md` 约定（`value` / `defaultValue` / `onChange`，受控与非受控都要覆盖测试）。
 
 ### 工具栏项 `ToolbarItemName`
 
-`undo` `redo` `bold` `italic` `underline` `strike` `code` `heading1` `heading2` `heading3` `blockquote` `bulletList` `orderedList` `link` `unlink` `image` `table` `clearFormat`
+`undo` `redo` `bold` `italic` `underline` `strike` `code` `codeBlock` `heading1` `heading2` `heading3` `blockquote` `bulletList` `orderedList` `link` `unlink` `image` `table` `clearFormat`
 
 工具栏布局是纯数据（`ToolbarItemName[]`），Vue 与 React demo 可以逐字对照。相邻同组项合并为一组，组间绘制分隔线。`toolbar` 不传时走 `getDefaultToolbar()`：`image` 只在配置了 `upload` 时自动加入；`table` 始终在默认布局中，光标位于表格内时置灰（插入操作由表格操作栏接管）；显式传入 `toolbar` 且包含 `image` 但没有 `upload` 时，该按钮置灰禁用。
 
@@ -139,6 +140,26 @@ const upload = async (file: File) => {
 - **HTML/JSON**：走 `@tiptap/extension-table` 的 `TableKit`（固定布局 `resizable: false`），`th`/`td` 内含段落；`onChange` 的 HTML/JSON 与粘贴/解析保持同一 schema。
 - 如需自定义表格尺寸或更多能力（合并/拆分单元格、列宽拖拽、对齐），可在拿到 `ready` 后直接使用 `editor.chain().insertTable(...)` 及 TipTap 原生命令，当前外壳未内置这些 UI。
 
+### 代码块高亮
+
+工具栏「代码块」切换当前块为 `<pre><code>`（也可在空段落输入 ` ```js ` 等 Markdown 围栏自动转换），光标位于代码块内时工具栏下方出现**代码块语言栏**，可切换语法高亮语言：
+
+- **零运行时依赖**：高亮完全在 `core` 内完成，不依赖 `highlight.js` / `lowlight`；内置分词器覆盖 `Plain text`（无高亮）、`JavaScript`（含 TypeScript/JSX 别名）、`TypeScript`、`HTML`（含 XML/Vue 别名）、`CSS`（含 SCSS/Less 别名）、`JSON`、`Bash`、`Python`。别名会归一化（`js` → `javascript`、`sh` → `bash` 等）。
+- **不改变文档结构**：高亮以 ProseMirror inline decoration 渲染，只给文本加 `.k-editor-token-*` 类（颜色由 `--k-editor-token-*` 变量控制，兜底值见 `k-editor.less`），HTML/JSON 输出仍是 StarterKit 默认的 `<pre><code class="language-x">`，不会把 `<span>` 写进内容。
+- **语言栏**：仅当选区位于代码块内且非只读/禁用时显示（`.k-editor-code-bar`）；下拉框值为归一化语言，`text` 对应无 `class` 的纯文本；文档里已有但不在内置列表的语言（如 `rust`）会作为额外选项保留。切换语言只更新节点的 `language` 属性并立即重新分词。
+- **接入 highlight.js**：在应用侧安装 `highlight.js`，用 `fromHighlightJs(hljs)` 包成 `highlight` 回调即可，`core` 不引用它；适配器会解析 highlight.js 返回的转义 HTML（含嵌套 `<span>` 与实体）并按 `hljs-*` 类名映射到 token 类型：
+
+```ts
+import hljs from "highlight.js";
+import { KEditor } from "@kui-editor/vue";
+import { fromHighlightJs } from "@kui-editor/core";
+
+<KEditor v-model="html" :highlight="fromHighlightJs(hljs)" />;
+```
+
+- **自定义高亮器**：`highlight(code, language)` 返回 `{ text, type }[]`（`type` 取 `keyword` / `string` / `comment` / `number` / `function` / `property` / `tag` / `attr` / `variable` / `builtin` / `operator` / `punctuation` / `literal` / `meta` / `regexp` / `plain`）。token 必须首尾相接并完整覆盖 `code`；若不满足或回调抛错，会自动回退到内置分词器，不会影响编辑。
+- **core 辅助**：`highlightCode(code, language?, highlighter?)`、`normalizeLanguage`、`getCodeLanguageOptions`、`tokensFromHighlightHtml`、`fromHighlightJs`、`getCodeBlockInfo(editor)`、`setCodeBlockLanguage(editor, language)`（传 `text` 清空语言标签）。
+
 ### 实例方法 `KEditorHandle`
 
 两个框架完全同名：
@@ -156,6 +177,7 @@ Vue 通过 `defineExpose` 暴露，React 通过 `ref` 转发。
 - **链接语义集中在 `core/src/link.ts`**：`normalizeHref`（协议白名单/补全）、`getLinkInfo`（光标需严格在链接内部，或选区被链接完整覆盖，才算「编辑已有链接」）、`getLinkDraft`、`applyLink`、`submitLink`（返回 `applied | removed | invalid`）。改链接行为只改这里，并同时跑两个外壳的链接面板测试。
 - **图片语义集中在 `core/src/image.ts`**：`matchesImageAccept` / `getImageUploadError`（对齐 kui Upload 的 accept 与 KB 上限）、`uploadImages`（校验、并行上传、按原顺序插入、汇总错误）、`getImageFilesFromDataTransfer`、`bindImageUploadEvents`（capture 阶段拦截图片粘贴/拖拽，返回解绑函数）。外壳不要另写校验或插入逻辑。
 - **表格语义集中在 `core/src/table.ts`**：`insertTable`（固定默认 3×3 带表头，数值做正整数兜底）、`getTableInfo`（从 `TextSelection` / `CellSelection` / 表格节点选择定位所在表格并统计行、列、表头状态）、`tableActions`（操作栏描述符）。外壳只渲染操作栏、按 `isDisabled` 置灰，不要自行拼命令。
+- **代码块高亮集中在 `core/src/highlight.ts` 与 `core/src/code-highlight.ts`**：`highlightCode` 优先使用外部 `highlight`，token 不完整或抛错时回退内置分词器；`fromHighlightJs` 只接收调用方传入的实例，不 import highlight.js；`CodeHighlight` 扩展只添加 decoration 插件，不改 schema；`getCodeBlockInfo` / `setCodeBlockLanguage` / `getCodeLanguageOptions` 供双外壳共用。外壳只渲染 `.k-editor-code-bar` 与语言下拉框，不要自行分词或改写节点属性。
 - **TipTap 类型增强**：`packages/core/src/extensions.ts` 显式 re-export `@tiptap/extensions`、`@tiptap/extension-image` 与 `@tiptap/extension-table` 的选项类型，这样消费端加载 `@tiptap/core` 声明时能拿到 `undo/redo`、`storage.characterCount`、`setImage` 与 `insertTable/addRowAfter/deleteTable` 等命令的类型；删掉这些 re-export 外壳会报对应命令不存在。
 
 ## 脚本
@@ -171,12 +193,13 @@ Vue 通过 `defineExpose` 暴露，React 通过 `ref` 转发。
 
 - **Phase 1（已完成）**：`KEditor` 表单输入型 MVP——16 个工具栏项、HTML/JSON 双格式、受控/非受控、只读/禁用、字数上限、中英文 locale、双框架测试。
 - **Phase 2（进行中）**：
-  - 已完成：内置链接面板替代 `prompt()`（Vue/React 行为对齐，含地址规范化、原地编辑、移除、键盘操作、自定义 `requestLink` 覆盖）；图片上传适配（对接 kui Upload 的 `accept`/`maxSize`/`multiple` 约定，支持工具栏选择、粘贴与拖拽，含隐藏 file input 与错误回调）；表格（工具栏插入 3×3 带表头表格 + 上下文表格操作栏，行/列增删、删除表格、单行单列保护，双框架共用 `tableActions`）。
-  - 待做：代码块高亮（注意 `highlight.js` 不能进 runtime 依赖）；全屏；Markdown 快捷输入；粘贴清洗规则。
+  - 已完成：内置链接面板替代 `prompt()`（Vue/React 行为对齐，含地址规范化、原地编辑、移除、键盘操作、自定义 `requestLink` 覆盖）；图片上传适配（对接 kui Upload 的 `accept`/`maxSize`/`multiple` 约定，支持工具栏选择、粘贴与拖拽，含隐藏 file input 与错误回调）；表格（工具栏插入 3×3 带表头表格 + 上下文表格操作栏，行/列增删、删除表格、单行单列保护，双框架共用 `tableActions`）；代码块高亮（工具栏「代码块」+ 代码块语言栏 + 内置 8 种语言分词器 + `fromHighlightJs` 适配器，highlight.js 不进运行时依赖）。
+  - 待做：全屏；Markdown 快捷输入；粘贴清洗规则。
 - **Phase 3**：协同（Yjs / Hocuspocus）、@提及（复用 mentions 交互思路）、AI 续写。
 - **接入主库**：先独立发版，稳定后再考虑在 kui-vue / react-kui 增加 `kui-vue/editor` 这类子路径做薄转发，并且不要把 TipTap 依赖带进主包入口。
 - **初始化后不可热改**：`placeholder`、`maxLength` 在编辑器创建时写入 extensions，运行期变更需重建编辑器；`readOnly` / `disabled` / `value` 可响应式更新。
 - **链接面板边界**：面板位置在打开时按视口计算一次并限制在编辑器宽度内，窗口滚动/缩放期间不会跟随按钮移动；超出编辑器可视区域时可能被裁切——需要更复杂的定位时再引入 floating-ui 一类依赖。
 - **图片上传边界**：上传中/进度/取消 UI 尚未内置（适配器可拿到 `AbortSignal`，但暂无取消按钮）；插入位置取批次开始时的选区（期间文档被编辑则按当时选区位置截断后插入）；图片目前没有缩放/对齐/图注工具栏；`upload` 适配器返回的地址不做额外信任校验，服务端应对文件内容与访问权限负责。
 - **表格边界**：表格为固定布局，未内置列宽拖拽、合并/拆分单元格、单元格对齐/底色、表头切换、插入点选行列数的尺寸面板；`getTableInfo` 的行列按节点直接子元素计数，合并单元格时为原始格数；在表格内再次点击工具栏「表格」被禁用（避免嵌套表格），但通过粘贴等方式产生的嵌套结构仍由 TipTap schema 决定；删除光标所在表头行会把该行单元格变为普通 `td`（TipTap 行为），需要保留表头时请先移出表头行再删除。
+- **代码块边界**：内置分词器是轻量正则高亮（不解析语法树、不处理多行注释嵌套/模板字符串内插值/正则字面量/JSX 标签），复杂语言请用 `highlight` 接入 highlight.js 或 Shiki；`highlight` 在创建编辑器时读取，运行期更换需重建编辑器（与 `placeholder`/`maxLength` 相同）；高亮仅作用于选区在代码块内时的语言切换与展示，只读模式仍显示高亮但隐藏语言栏；高亮装饰在每次文档变更时重建整篇代码块，超大文档且代码块极多时后续可加按节点缓存；`fromHighlightJs` 仅适配 highlight.js v10/v11 的 `highlight(code, { language, ignoreIllegals })` 返回值，未注册的语言会被 highlight.js 抛错并回退内置分词器，不会自动加载语言包；切换语言栏不会自动聚焦回编辑器。
 - **待补的工程化**：发布流程（changesets 或三包锁步同版本）、ESLint、React Compiler 专项回归、Playwright 行为用例（IME、选区、粘贴、拖拽）、Angular/Svelte 等第三框架暂不考虑。React 19 StrictMode 单实例挂载与 `immediatelyRender={false}` 的 SSR 字符串渲染已有回归测试。

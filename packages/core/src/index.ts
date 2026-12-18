@@ -8,3 +8,5 @@ export * from "./codec";
 export * from "./link";
 export * from "./image";
 export * from "./table";
+export * from "./highlight";
+export * from "./code-highlight";

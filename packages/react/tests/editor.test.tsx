@@ -21,7 +21,7 @@ describe("KEditor (React)", () => {
   it("renders the grouped toolbar with localized labels", () => {
     const { container } = renderEditor();
     expect(container.querySelector(".k-editor-toolbar")).not.toBeNull();
-    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(7);
+    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(8);
     expect(screen.getByRole("button", { name: "加粗" })).toBeDefined();
     expect(screen.getByRole("button", { name: "表格" })).toBeDefined();
     expect(screen.getByRole("toolbar").getAttribute("aria-label")).toBe("格式工具栏");
@@ -258,7 +258,7 @@ describe("KEditor image upload (React)", () => {
   it("does not show the image item when upload is not configured", () => {
     const { container } = renderEditor({ defaultValue: "<p>hello</p>" });
     expect(screen.queryByRole("button", { name: "图片" })).toBeNull();
-    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(7);
+    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(8);
     expect(container.querySelector("input.k-editor-file-input")).toBeNull();
   });
 
@@ -268,7 +268,7 @@ describe("KEditor image upload (React)", () => {
       upload: async () => "https://cdn.test/a.png",
     });
     expect(screen.getByRole("button", { name: "图片" })).toBeDefined();
-    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(8);
+    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(9);
     const input = container.querySelector("input.k-editor-file-input") as HTMLInputElement;
     expect(input.accept).toBe("image/*");
     expect(input.multiple).toBe(true);
@@ -463,5 +463,102 @@ describe("KEditor table (React)", () => {
     });
     selectText(ref, "only");
     expect(screen.queryByRole("toolbar", { name: "表格操作" })).toBeNull();
+  });
+});
+
+describe("KEditor code block (React)", () => {
+  const selectText = (ref: React.RefObject<KEditorHandle | null>, text: string) => {
+    let found = -1;
+    ref.current?.editor?.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === text) found = pos + 1;
+    });
+    act(() => {
+      ref.current?.editor?.commands.setTextSelection(found);
+    });
+  };
+
+  it("renders highlighted tokens and lets the language bar change language", () => {
+    const content = '<pre><code class="language-javascript">const answer = 42;</code></pre>';
+    const onChange = vi.fn();
+    const { ref, container } = renderEditor({ defaultValue: content, onChange });
+    expect(container.querySelector(".ProseMirror .k-editor-token-keyword")?.textContent).toBe(
+      "const",
+    );
+    expect(container.querySelector(".ProseMirror .k-editor-token-number")?.textContent).toBe("42");
+    expect(ref.current?.getHTML()).toBe(content);
+
+    const bar = screen.getByRole("toolbar", { name: "代码块设置" });
+    expect(bar.querySelector(".k-editor-code-label")?.textContent).toBe("语言");
+    const select = screen.getByRole("combobox", { name: "语言" }) as HTMLSelectElement;
+    expect(select.value).toBe("javascript");
+    expect(Array.from(select.options).map((option) => option.textContent)).toEqual([
+      "Plain text",
+      "JavaScript",
+      "TypeScript",
+      "HTML",
+      "CSS",
+      "JSON",
+      "Bash",
+      "Python",
+    ]);
+
+    fireEvent.change(select, { target: { value: "python" } });
+    expect(ref.current?.getHTML()).toContain(
+      '<pre><code class="language-python">const answer = 42;</code></pre>',
+    );
+    expect(container.querySelector(".ProseMirror .k-editor-token-keyword")).toBeNull();
+    expect(container.querySelector(".ProseMirror .k-editor-token-number")?.textContent).toBe("42");
+    expect(select.value).toBe("python");
+    expect(onChange.mock.calls.at(-1)?.[0]).toContain('class="language-python"');
+  });
+
+  it("toggles a code block from the toolbar", () => {
+    const { ref } = renderEditor({ defaultValue: "<p>hello</p>" });
+    act(() => {
+      ref.current?.editor?.commands.selectAll();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "代码块" }));
+    expect(ref.current?.getHTML()).toContain("<pre><code>hello</code></pre>");
+
+    selectText(ref, "hello");
+    expect(screen.getByRole("toolbar", { name: "代码块设置" })).toBeDefined();
+    const button = screen.getByRole("button", { name: "代码块" });
+    expect(button.className).toContain("is-active");
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("hides the code bar in read-only and disabled states but keeps highlights", () => {
+    const content = '<pre><code class="language-javascript">const a = 1;</code></pre>';
+    const readOnly = renderEditor({ defaultValue: content, readOnly: true });
+    selectText(readOnly.ref, "const a = 1;");
+    expect(screen.queryByRole("toolbar", { name: "代码块设置" })).toBeNull();
+    expect(
+      readOnly.container.querySelector(".ProseMirror .k-editor-token-keyword")?.textContent,
+    ).toBe("const");
+
+    const disabled = renderEditor({ defaultValue: content, disabled: true });
+    selectText(disabled.ref, "const a = 1;");
+    expect(screen.queryByRole("toolbar", { name: "代码块设置" })).toBeNull();
+  });
+
+  it("supports custom highlighters and shows unknown languages as options", () => {
+    const rust = renderEditor({
+      defaultValue: '<pre><code class="language-rust">fn main() {}</code></pre>',
+    });
+    selectText(rust.ref, "fn main() {}");
+    const select = screen.getByRole("combobox", { name: "语言" }) as HTMLSelectElement;
+    expect(select.value).toBe("rust");
+    expect(select.options[select.options.length - 1].textContent).toBe("rust");
+
+    const custom = renderEditor({
+      defaultValue: '<pre><code class="language-javascript">hello</code></pre>',
+      highlight: (code: string, language: string) =>
+        language === "javascript"
+          ? [{ text: code, type: "keyword" }]
+          : [{ text: code, type: "plain" }],
+    });
+    expect(
+      custom.container.querySelector(".ProseMirror .k-editor-token-keyword")?.textContent,
+    ).toBe("hello");
   });
 });

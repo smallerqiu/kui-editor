@@ -7,6 +7,8 @@ import {
   createEditorExtensions,
   DEFAULT_IMAGE_ACCEPT,
   getCharacterCount,
+  getCodeBlockInfo,
+  getCodeLanguageOptions,
   getDefaultToolbar,
   getLinkDraft,
   getLinkInfo,
@@ -15,11 +17,13 @@ import {
   getToolbarItemState,
   resolveLocale,
   resolveToolbar,
+  setCodeBlockLanguage,
   submitLink,
   tableActions,
   uploadImages,
   type Editor,
   type EditorChangePayload,
+  type EditorHighlighter,
   type EditorImageOptions,
   type EditorImageUploadHandler,
   type EditorLocaleInput,
@@ -66,6 +70,11 @@ export interface KEditorProps {
   maxSize?: number;
   /** Allow handling several images from one pick/paste/drop. Defaults to true. */
   multiple?: boolean;
+  /**
+   * Custom syntax highlighter for code blocks. Omit for the built-in tokenizer.
+   * Used when the editor is created (changing it later needs a remount).
+   */
+  highlight?: EditorHighlighter;
 }
 
 export const editorEmits = {
@@ -131,6 +140,10 @@ export const KEditor = defineComponent({
     accept: { type: String, default: undefined },
     maxSize: { type: Number, default: undefined },
     multiple: { type: Boolean, default: true },
+    highlight: {
+      type: Function as PropType<EditorHighlighter>,
+      default: undefined,
+    },
   },
   emits: editorEmits,
   setup(props, { emit, expose }) {
@@ -157,6 +170,7 @@ export const KEditor = defineComponent({
       extensions: createEditorExtensions({
         placeholder: initialPlaceholder,
         maxLength: props.maxLength,
+        highlighter: props.highlight,
       }),
       content: initialContent,
       editable: !(props.readOnly || props.disabled),
@@ -333,6 +347,11 @@ export const KEditor = defineComponent({
       return editor.value ? getTableInfo(editor.value) : null;
     });
 
+    const codeInfo = computed(() => {
+      void tick.value;
+      return editor.value ? getCodeBlockInfo(editor.value) : null;
+    });
+
     const limitReached = computed(
       () => !!props.maxLength && characterCount.value >= props.maxLength,
     );
@@ -455,6 +474,30 @@ export const KEditor = defineComponent({
                   </button>
                 );
               })}
+            </div>
+          )}
+          {current && codeInfo.value && !props.readOnly && !props.disabled && (
+            <div class="k-editor-code-bar" role="toolbar" aria-label={suite.codeBar}>
+              <span class="k-editor-code-label">{suite.codeLanguage}</span>
+              <select
+                class="k-editor-code-language"
+                data-code-language
+                aria-label={suite.codeLanguage}
+                value={codeInfo.value.language}
+                onChange={(event: Event) => {
+                  setCodeBlockLanguage(current, (event.target as HTMLSelectElement).value);
+                }}
+              >
+                {getCodeLanguageOptions(codeInfo.value.language).map((option) => (
+                  <option
+                    key={option.value}
+                    value={option.value}
+                    selected={option.value === codeInfo.value?.language}
+                  >
+                    {option.label}
+                  </option>
+                ))}
+              </select>
             </div>
           )}
           {props.upload && (

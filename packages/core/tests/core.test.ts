@@ -1,14 +1,20 @@
 import { Editor } from "@tiptap/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_CODE_LANGUAGE,
   DEFAULT_IMAGE_ACCEPT,
   DEFAULT_TABLE_COLUMNS,
   DEFAULT_TABLE_ROWS,
   DEFAULT_TOOLBAR,
+  HIGHLIGHT_TOKEN_TYPES,
   applyLink,
   bindImageUploadEvents,
+  codeLanguages,
   createEditorExtensions,
+  fromHighlightJs,
   getCharacterCount,
+  getCodeBlockInfo,
+  getCodeLanguageOptions,
   getDefaultToolbar,
   getImageFilesFromDataTransfer,
   getImageUploadError,
@@ -17,32 +23,60 @@ import {
   getLinkPanelPosition,
   getTableInfo,
   getToolbarItemState,
+  highlightCode,
   matchesImageAccept,
   normalizeHref,
+  normalizeLanguage,
   resolveLocale,
   resolveToolbar,
+  setCodeBlockLanguage,
   insertTable,
   serializeContent,
   submitLink,
   tableActions,
+  tokensFromHighlightHtml,
   toolbarItems,
   uploadImages,
+  type EditorHighlighter,
+  type HighlightToken,
   type KEditorHandle,
 } from "../src";
 
 const editors: Editor[] = [];
 
-const createEditor = (content = "<p>hello</p>", options: { maxLength?: number } = {}) => {
+const createEditor = (
+  content = "<p>hello</p>",
+  options: { maxLength?: number; highlighter?: EditorHighlighter } = {},
+) => {
   const editor = new Editor({
     element: document.createElement("div"),
     extensions: createEditorExtensions({
       placeholder: "请输入内容…",
       maxLength: options.maxLength,
+      highlighter: options.highlighter,
     }),
     content,
   });
   editors.push(editor);
   return editor;
+};
+
+const findTextPos = (editor: Editor, text: string): number => {
+  let found = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (node.isText && node.text === text) found = pos + 1;
+  });
+  return found;
+};
+
+const tokenText = (tokens: HighlightToken[], type: HighlightToken["type"]): string[] =>
+  tokens.filter((token) => token.type === type).map((token) => token.text);
+
+const expectTokensCoverCode = (code: string, tokens: HighlightToken[]): void => {
+  expect(tokens.map((token) => token.text).join("")).toBe(code);
+  expect(
+    tokens.every((token) => token.text.length > 0 && HIGHLIGHT_TOKEN_TYPES.includes(token.type)),
+  ).toBe(true);
 };
 
 afterEach(() => {
@@ -55,6 +89,7 @@ describe("resolveToolbar", () => {
     expect(groups.map((group) => group.name)).toEqual([
       "history",
       "mark",
+      "block",
       "heading",
       "list",
       "link",
@@ -181,6 +216,9 @@ describe("locale", () => {
     expect(resolveLocale().table).toBe("表格");
     expect(resolveLocale().tableDelete).toBe("删除表格");
     expect(resolveLocale("en-US").tableAddRow).toBe("Insert row below");
+    expect(resolveLocale().codeBlock).toBe("代码块");
+    expect(resolveLocale().codeBar).toBe("代码块设置");
+    expect(resolveLocale("en-US").codeLanguage).toBe("Language");
   });
 });
 
@@ -675,5 +713,254 @@ describe("table helpers", () => {
     editor.commands.setNodeSelection(tablePos);
     expect(getTableInfo(editor)).toEqual({ rows: 2, columns: 2, inHeader: false });
     expect(tableNode).toBeDefined();
+  });
+});
+
+describe("code highlighting", () => {
+  it("normalizes language aliases and builds language options", () => {
+    expect(normalizeLanguage(undefined)).toBe(DEFAULT_CODE_LANGUAGE);
+    expect(normalizeLanguage("   ")).toBe("text");
+    expect(normalizeLanguage("JS")).toBe("javascript");
+    expect(normalizeLanguage("language-ts")).toBe("typescript");
+    expect(normalizeLanguage("Rust")).toBe("rust");
+    expect(codeLanguages[0]).toEqual({ value: "text", label: "Plain text" });
+    expect(getCodeLanguageOptions("js").map((option) => option.value)).toEqual(
+      codeLanguages.map((option) => option.value),
+    );
+    const extras = getCodeLanguageOptions("Rust");
+    expect(extras.at(-1)).toEqual({ value: "rust", label: "Rust" });
+    expect(extras.filter((option) => option.value === "rust")).toHaveLength(1);
+  });
+
+  it("tokenizes JavaScript and TypeScript with the built-in highlighter", () => {
+    const code =
+      'const answer = "42"; const count = 7; // note\nfunction greet(name) {\n  return `${name}!`;\n}';
+    const tokens = highlightCode(code, "js");
+    expectTokensCoverCode(code, tokens);
+    expect(tokenText(tokens, "keyword")).toEqual(["const", "const", "function", "return"]);
+    expect(tokenText(tokens, "string")).toEqual(['"42"', "`${name}!`"]);
+    expect(tokenText(tokens, "comment")).toEqual(["// note"]);
+    expect(tokenText(tokens, "function")).toEqual(["greet"]);
+    expect(tokenText(tokens, "number")).toEqual(["7"]);
+    expectTokensCoverCode(code, highlightCode(code, "typescript"));
+  });
+
+  it("tokenizes JSON objects with keys highlighted as properties", () => {
+    const code = '{"name": "kui", "count": 2, "ok": true, "none": null}';
+    const tokens = highlightCode(code, "json");
+    expectTokensCoverCode(code, tokens);
+    expect(tokenText(tokens, "property")).toEqual(['"name"', '"count"', '"ok"', '"none"']);
+    expect(tokenText(tokens, "string")).toEqual(['"kui"']);
+    expect(tokenText(tokens, "number")).toEqual(["2"]);
+    expect(tokenText(tokens, "literal")).toEqual(["true", "null"]);
+  });
+
+  it("tokenizes HTML, CSS, Bash and Python snippets", () => {
+    const html = '<div class="box">hello &amp; <!-- note --></div>';
+    const htmlTokens = highlightCode(html, "html");
+    expectTokensCoverCode(html, htmlTokens);
+    expect(tokenText(htmlTokens, "tag")).toEqual(["<div", "</div"]);
+    expect(tokenText(htmlTokens, "attr")).toEqual(["class"]);
+    expect(tokenText(htmlTokens, "string")).toEqual(['"box"']);
+    expect(tokenText(htmlTokens, "literal")).toEqual(["&amp;"]);
+    expect(tokenText(htmlTokens, "comment")).toEqual(["<!-- note -->"]);
+
+    const css = ".box { color: #fff; padding: 8px 12px; display: flex; }";
+    const cssTokens = highlightCode(css, "css");
+    expectTokensCoverCode(css, cssTokens);
+    expect(tokenText(cssTokens, "attr")).toEqual([".box"]);
+    expect(tokenText(cssTokens, "property")).toEqual(["color", "padding", "display"]);
+    expect(tokenText(cssTokens, "literal")).toEqual(["#fff"]);
+    expect(tokenText(cssTokens, "number")).toEqual(["8px", "12px"]);
+    expect(tokenText(cssTokens, "keyword")).toEqual(["flex"]);
+
+    const bash = 'echo $HOME && NAME=world # greet\nif [ -f "a b" ]; then echo ok; fi';
+    const bashTokens = highlightCode(bash, "bash");
+    expectTokensCoverCode(bash, bashTokens);
+    expect(tokenText(bashTokens, "builtin")).toEqual(["echo", "echo"]);
+    expect(tokenText(bashTokens, "variable")).toEqual(["$HOME"]);
+    expect(tokenText(bashTokens, "operator")).toEqual(["&&", "=", ";", ";"]);
+    expect(tokenText(bashTokens, "comment")).toEqual(["# greet"]);
+    expect(tokenText(bashTokens, "keyword")).toEqual(["if", "then", "fi"]);
+    expect(tokenText(bashTokens, "attr")).toEqual(["-f"]);
+    expect(tokenText(bashTokens, "string")).toEqual(['"a b"']);
+
+    const python = 'def greet(name):\n    """doc"""\n    return f"hi {name}"  # note';
+    const pythonTokens = highlightCode(python, "python");
+    expectTokensCoverCode(python, pythonTokens);
+    expect(tokenText(pythonTokens, "keyword")).toEqual(["def", "return"]);
+    expect(tokenText(pythonTokens, "function")).toEqual(["greet"]);
+    expect(tokenText(pythonTokens, "string")).toEqual(['"""doc"""', 'f"hi {name}"']);
+    expect(tokenText(pythonTokens, "comment")).toEqual(["# note"]);
+  });
+
+  it("returns plain text for unknown languages and empty input", () => {
+    const code = "const a = 1;";
+    expect(highlightCode(code, "text")).toEqual([{ text: code, type: "plain" }]);
+    expect(highlightCode(code, "unknown-lang")).toEqual([{ text: code, type: "plain" }]);
+    expect(highlightCode("", "javascript")).toEqual([]);
+  });
+
+  it("uses custom highlighters only when their tokens cover the code", () => {
+    const seen: Array<[string, string]> = [];
+    const highlighter: EditorHighlighter = (code, language) => {
+      seen.push([code, language]);
+      return [
+        { text: "const", type: "keyword" },
+        { text: " a = ", type: "plain" },
+        { text: "1", type: "number" },
+        { text: ";", type: "punctuation" },
+      ];
+    };
+    const tokens = highlightCode("const a = 1;", "TS", highlighter);
+    expect(seen).toEqual([["const a = 1;", "typescript"]]);
+    expect(tokenText(tokens, "keyword")).toEqual(["const"]);
+    expect(tokenText(tokens, "number")).toEqual(["1"]);
+
+    // Tokens that do not reproduce the source fall back to the built-in tokenizer.
+    const broken: EditorHighlighter = () => [{ text: "const", type: "keyword" }];
+    const fallback = highlightCode("const a = 1;", "javascript", broken);
+    expect(tokenText(fallback, "number")).toEqual(["1"]);
+    expectTokensCoverCode("const a = 1;", fallback);
+
+    // A throwing highlighter never breaks editing.
+    const boom: EditorHighlighter = () => {
+      throw new Error("boom");
+    };
+    expect(tokenText(highlightCode('const s = "x";', "javascript", boom), "string")).toEqual([
+      '"x"',
+    ]);
+
+    // Unknown token types degrade to plain; adjacent tokens of one type merge.
+    const unknown: EditorHighlighter = () => [
+      { text: "a", type: "weird" as never },
+      { text: "b", type: "plain" },
+    ];
+    expect(highlightCode("ab", "javascript", unknown)).toEqual([{ text: "ab", type: "plain" }]);
+  });
+
+  it("adapts highlight.js output without depending on highlight.js", () => {
+    const code = 'const x = 1 < 2 && "a&b";';
+    const value =
+      '<span class="hljs-keyword">const</span> x = <span class="hljs-number">1</span> &lt; <span class="hljs-number">2</span> &amp;&amp; <span class="hljs-string">&quot;a&amp;b&quot;</span>;';
+    const hljs = {
+      highlight: vi.fn(
+        (_code: string, _options: { language: string; ignoreIllegals?: boolean }) => ({
+          value,
+        }),
+      ),
+    };
+    const tokens = highlightCode(code, "js", fromHighlightJs(hljs));
+    expectTokensCoverCode(code, tokens);
+    expect(tokenText(tokens, "keyword")).toEqual(["const"]);
+    expect(tokenText(tokens, "number")).toEqual(["1", "2"]);
+    expect(tokenText(tokens, "string")).toEqual(['"a&b"']);
+    expect(hljs.highlight).toHaveBeenCalledWith(code, {
+      language: "javascript",
+      ignoreIllegals: true,
+    });
+
+    hljs.highlight.mockClear();
+    highlightCode("hi", "text", fromHighlightJs(hljs));
+    expect(hljs.highlight).toHaveBeenCalledWith("hi", {
+      language: "plaintext",
+      ignoreIllegals: true,
+    });
+
+    expect(
+      tokensFromHighlightHtml(
+        '<span class="hljs-title function_">foo</span>(<span class="hljs-params">x</span>)',
+      ),
+    ).toEqual([
+      { text: "foo", type: "function" },
+      { text: "(", type: "plain" },
+      { text: "x", type: "variable" },
+      { text: ")", type: "plain" },
+    ]);
+  });
+});
+
+describe("code block toolbar item and decorations", () => {
+  const ctx = { requestLink: () => {}, requestImage: () => {} };
+
+  it("toggles a code block from the toolbar and tracks active state", () => {
+    const editor = createEditor("<p>hello</p>");
+    editor.commands.selectAll();
+    expect(getCodeBlockInfo(editor)).toBeNull();
+    toolbarItems.codeBlock.run(editor, ctx);
+    expect(editor.getHTML()).toContain("<pre><code>hello</code></pre>");
+    editor.commands.setTextSelection(findTextPos(editor, "hello"));
+    expect(getToolbarItemState(toolbarItems.codeBlock, editor)).toEqual({
+      active: true,
+      disabled: false,
+    });
+    expect(getCodeBlockInfo(editor)).toEqual({ language: "text" });
+    toolbarItems.codeBlock.run(editor, ctx);
+    expect(editor.getHTML()).toContain("<p>hello</p>");
+    expect(editor.getHTML()).not.toContain("<pre>");
+    expect(getToolbarItemState(toolbarItems.codeBlock, editor).active).toBe(false);
+  });
+
+  it("changes and clears the language of the code block at the selection", () => {
+    const editor = createEditor("<pre><code>const a = 1;</code></pre>");
+    editor.commands.setTextSelection(findTextPos(editor, "const a = 1;"));
+    expect(getCodeBlockInfo(editor)).toEqual({ language: "text" });
+    expect(setCodeBlockLanguage(editor, "JS")).toBe(true);
+    expect(editor.getHTML()).toContain(
+      '<pre><code class="language-javascript">const a = 1;</code></pre>',
+    );
+    expect(getCodeBlockInfo(editor)).toEqual({ language: "javascript" });
+    expect(setCodeBlockLanguage(editor, "text")).toBe(true);
+    expect(editor.getHTML()).toContain("<pre><code>const a = 1;</code></pre>");
+    expect(editor.getHTML()).not.toContain("language-");
+    expect(getCodeBlockInfo(editor)).toEqual({ language: "text" });
+
+    const outside = createEditor("<p>hello</p>");
+    outside.commands.selectAll();
+    expect(getCodeBlockInfo(outside)).toBeNull();
+    expect(setCodeBlockLanguage(outside, "python")).toBe(false);
+    expect(outside.getHTML()).toBe("<p>hello</p>");
+  });
+
+  it("supports a node selection on the code block itself", () => {
+    const editor = createEditor("<pre><code>let x = 1;</code></pre>");
+    editor.commands.setNodeSelection(0);
+    expect(getCodeBlockInfo(editor)).toEqual({ language: "text" });
+    expect(setCodeBlockLanguage(editor, "json")).toBe(true);
+    expect(editor.getHTML()).toContain('class="language-json"');
+  });
+
+  it("paints syntax tokens as decorations without changing HTML output", () => {
+    const content = '<pre><code class="language-javascript">const answer = 42;</code></pre>';
+    const editor = createEditor(content);
+    expect(editor.view.dom.querySelector(".k-editor-token-keyword")?.textContent).toBe("const");
+    expect(editor.view.dom.querySelector(".k-editor-token-number")?.textContent).toBe("42");
+    expect(editor.getHTML()).toBe(content);
+
+    editor.commands.setTextSelection(findTextPos(editor, "const answer = 42;"));
+    expect(setCodeBlockLanguage(editor, "text")).toBe(true);
+    expect(editor.view.dom.querySelector(".k-editor-token-keyword")).toBeNull();
+    expect(editor.getHTML()).toContain("<pre><code>const answer = 42;</code></pre>");
+    expect(editor.getHTML()).not.toContain("language-");
+  });
+
+  it("re-tokenizes when the language changes and supports custom highlighters", () => {
+    const json = '<pre><code class="language-json">{"a": 1}</code></pre>';
+    const editor = createEditor(json);
+    expect(editor.view.dom.querySelector(".k-editor-token-property")?.textContent).toBe('"a"');
+    editor.commands.setTextSelection(findTextPos(editor, '{"a": 1}'));
+    expect(setCodeBlockLanguage(editor, "javascript")).toBe(true);
+    expect(editor.view.dom.querySelector(".k-editor-token-property")).toBeNull();
+    expect(editor.view.dom.querySelector(".k-editor-token-string")?.textContent).toBe('"a"');
+    expect(editor.view.dom.querySelector(".k-editor-token-number")?.textContent).toBe("1");
+
+    const highlighter: EditorHighlighter = (code, language) =>
+      language === "javascript"
+        ? [{ text: code, type: "keyword" }]
+        : [{ text: code, type: "plain" }];
+    const custom = createEditor('<pre><code class="language-javascript">hello</code></pre>', {
+      highlighter,
+    });
+    expect(custom.view.dom.querySelector(".k-editor-token-keyword")?.textContent).toBe("hello");
   });
 });

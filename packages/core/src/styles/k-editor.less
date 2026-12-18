@@ -12,6 +12,18 @@
   --k-editor-disabled-bg: var(--kui-color-bg-component-disabled, rgba(0, 0, 0, 0.04));
   --k-editor-radius: var(--kui-border-radius, 6px);
   --k-editor-content-min-height: 120px;
+  --k-editor-token-comment: var(--kui-color-text-placeholder, #6e7781);
+  --k-editor-token-keyword: var(--kui-color-danger, #cf222e);
+  --k-editor-token-string: var(--kui-color-success, #0a7f3f);
+  --k-editor-token-number: #0550ae;
+  --k-editor-token-function: #8250df;
+  --k-editor-token-property: #0550ae;
+  --k-editor-token-tag: #116329;
+  --k-editor-token-attr: #0550ae;
+  --k-editor-token-operator: #b35c00;
+  --k-editor-token-variable: #953800;
+  --k-editor-token-builtin: #0550ae;
+  --k-editor-token-meta: #6e7781;
 
   position: relative;
   display: flex;
@@ -52,7 +64,8 @@
 }
 
 .k-editor.is-readonly .k-editor-toolbar,
-.k-editor.is-readonly .k-editor-table-bar {
+.k-editor.is-readonly .k-editor-table-bar,
+.k-editor.is-readonly .k-editor-code-bar {
   display: none;
 }
 
@@ -165,6 +178,43 @@
 
   &.is-danger:hover:not(:disabled) {
     color: var(--kui-color-danger, #ff4d4f);
+  }
+}
+
+.k-editor-code-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--k-editor-border-color);
+  background: var(--k-editor-code-bg);
+  user-select: none;
+}
+
+.k-editor-code-label {
+  color: var(--k-editor-muted-color);
+  font-size: var(--kui-font-size-sm, 12px);
+  line-height: 1.5;
+}
+
+.k-editor-code-language {
+  height: 24px;
+  min-width: 112px;
+  padding: 0 6px;
+  border: 1px solid var(--k-editor-border-color);
+  border-radius: 4px;
+  outline: none;
+  background: var(--k-editor-surface);
+  color: var(--k-editor-text-color);
+  font: inherit;
+  font-size: var(--kui-font-size-sm, 12px);
+  line-height: 1.5;
+  cursor: pointer;
+
+  &:focus-visible {
+    border-color: var(--k-editor-primary);
+    box-shadow: 0 0 0 2px var(--kui-color-primary-2, rgba(84, 169, 255, 0.2));
   }
 }
 
@@ -348,10 +398,61 @@
     background: var(--k-editor-code-bg);
 
     code {
+      display: block;
       padding: 0;
       background: transparent;
       font-size: 0.9em;
     }
+  }
+
+  .k-editor-token-comment {
+    color: var(--k-editor-token-comment);
+    font-style: italic;
+  }
+
+  .k-editor-token-keyword {
+    color: var(--k-editor-token-keyword);
+    font-weight: 500;
+  }
+
+  .k-editor-token-string,
+  .k-editor-token-regexp {
+    color: var(--k-editor-token-string);
+  }
+
+  .k-editor-token-number,
+  .k-editor-token-literal {
+    color: var(--k-editor-token-number);
+  }
+
+  .k-editor-token-function {
+    color: var(--k-editor-token-function);
+  }
+
+  .k-editor-token-property,
+  .k-editor-token-attr,
+  .k-editor-token-builtin {
+    color: var(--k-editor-token-property);
+  }
+
+  .k-editor-token-tag {
+    color: var(--k-editor-token-tag);
+  }
+
+  .k-editor-token-operator {
+    color: var(--k-editor-token-operator);
+  }
+
+  .k-editor-token-variable {
+    color: var(--k-editor-token-variable);
+  }
+
+  .k-editor-token-punctuation {
+    color: var(--k-editor-muted-color);
+  }
+
+  .k-editor-token-meta {
+    color: var(--k-editor-token-meta);
   }
 
   blockquote {

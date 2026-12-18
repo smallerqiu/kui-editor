@@ -16,6 +16,7 @@ export interface EditorLocale {
   underline: string;
   strike: string;
   code: string;
+  codeBlock: string;
   heading1: string;
   heading2: string;
   heading3: string;
@@ -40,6 +41,8 @@ export interface EditorLocale {
   tableDeleteRow: string;
   tableDeleteColumn: string;
   tableDelete: string;
+  codeBar: string;
+  codeLanguage: string;
   clearFormat: string;
   placeholder: string;
   characters: string;
