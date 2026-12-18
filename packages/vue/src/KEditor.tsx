@@ -1,20 +1,23 @@
-import { computed, defineComponent, ref, watch } from "vue";
+import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { EditorContent, useEditor } from "@tiptap/vue-3";
 import type { PropType } from "vue";
 import {
   applyLink,
   createEditorExtensions,
   getCharacterCount,
+  getLinkDraft,
+  getLinkInfo,
+  getLinkPanelPosition,
   getToolbarItemState,
   resolveLocale,
   resolveToolbar,
+  submitLink,
   type Editor,
   type EditorChangePayload,
   type EditorLocaleInput,
   type EditorOutputFormat,
   type JSONContent,
   type KEditorHandle,
-  type ToolbarContext,
   type ToolbarItemName,
 } from "@kui-editor/core";
 import "@kui-editor/core/style.css";
@@ -38,7 +41,10 @@ export interface KEditorProps {
   showCount?: boolean;
   locale?: EditorLocaleInput;
   autofocus?: boolean;
-  /** Custom link handler. Defaults to a prompt() dialog. */
+  /**
+   * Custom link handler that replaces the built-in link panel.
+   * Receives the editor and the href of the link at the current selection ("" when creating one).
+   */
   requestLink?: (editor: Editor, currentHref: string) => void;
 }
 
@@ -49,6 +55,14 @@ export const editorEmits = {
   blur: (_event: FocusEvent) => true,
   ready: (_editor: Editor) => true,
 };
+
+interface LinkPanelState {
+  href: string;
+  text: string;
+  top: number;
+  left: number;
+  canRemove: boolean;
+}
 
 const contentEquals = (
   a: string | JSONContent | undefined,
@@ -97,6 +111,10 @@ export const KEditor = defineComponent({
     const initialPlaceholder = props.placeholder ?? resolveLocale(props.locale).placeholder;
     const initialContent = props.modelValue ?? props.defaultValue ?? "";
 
+    const rootRef = ref<HTMLElement | null>(null);
+    const panelRef = ref<HTMLElement | null>(null);
+    const linkPanel = ref<LinkPanelState | null>(null);
+
     const emitChange = (editor: Editor) => {
       const html = editor.getHTML();
       const json = editor.getJSON();
@@ -105,20 +123,6 @@ export const KEditor = defineComponent({
       emit("update:modelValue", value);
       emit("change", value, payload);
     };
-
-    const requestLink = (editor: Editor) => {
-      const currentHref = (editor.getAttributes("link").href as string | undefined) ?? "";
-      if (props.requestLink) {
-        props.requestLink(editor, currentHref);
-        return;
-      }
-      if (typeof window === "undefined") return;
-      const href = window.prompt(locale.value.linkPrompt, currentHref);
-      if (href === null) return;
-      applyLink(editor, href);
-    };
-
-    const toolbarContext: ToolbarContext = { requestLink };
 
     const editor = useEditor({
       extensions: createEditorExtensions({
@@ -131,11 +135,96 @@ export const KEditor = defineComponent({
       onUpdate: ({ editor: current }) => emitChange(current),
       onTransaction: () => {
         tick.value += 1;
+        // Any document or selection change makes the open link panel stale.
+        if (linkPanel.value) linkPanel.value = null;
       },
       onCreate: ({ editor: current }) => emit("ready", current),
       onFocus: ({ event }) => emit("focus", event as FocusEvent),
       onBlur: ({ event }) => emit("blur", event as FocusEvent),
     });
+
+    const closeLinkPanel = (refocusEditor = false) => {
+      if (!linkPanel.value) return;
+      linkPanel.value = null;
+      if (refocusEditor) editor.value?.commands.focus();
+    };
+
+    const openLinkPanel = (current: Editor, anchor: HTMLElement) => {
+      if (linkPanel.value) {
+        closeLinkPanel(true);
+        return;
+      }
+      const root = rootRef.value;
+      if (!root) return;
+      const draft = getLinkDraft(current);
+      const position = getLinkPanelPosition(root, anchor);
+      linkPanel.value = { ...draft, ...position, canRemove: !!getLinkInfo(current) };
+      nextTick(() => {
+        const input = panelRef.value?.querySelector<HTMLInputElement>('[data-field="href"]');
+        input?.focus();
+        input?.select();
+      });
+    };
+
+    const requestLink = (current: Editor, anchor?: HTMLElement) => {
+      const currentHref = (current.getAttributes("link").href as string | undefined) ?? "";
+      if (props.requestLink) {
+        props.requestLink(current, currentHref);
+        return;
+      }
+      if (anchor) openLinkPanel(current, anchor);
+    };
+
+    const updateLinkField = (field: "href" | "text", value: string) => {
+      if (linkPanel.value) linkPanel.value[field] = value;
+    };
+
+    const submitLinkPanel = () => {
+      const panel = linkPanel.value;
+      const current = editor.value;
+      if (!panel || !current) return;
+      const result = submitLink(current, { href: panel.href, text: panel.text });
+      if (result === "invalid") {
+        const input = panelRef.value?.querySelector<HTMLInputElement>('[data-field="href"]');
+        input?.focus();
+        return;
+      }
+      closeLinkPanel();
+    };
+
+    const removeLinkFromPanel = () => {
+      const current = editor.value;
+      if (current) applyLink(current, null);
+      closeLinkPanel();
+    };
+
+    const onPanelKeydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeLinkPanel(true);
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (event.key === "Enter" && target?.tagName === "INPUT") {
+        event.preventDefault();
+        submitLinkPanel();
+      }
+    };
+
+    const onDocumentMousedown = (event: MouseEvent) => {
+      if (!linkPanel.value) return;
+      const target = event.target as Element | null;
+      if (target && typeof target.closest === "function") {
+        // Clicks inside the panel and on the link toggle button are handled by their own handlers.
+        if (target.closest(".k-editor-link-panel")) return;
+        if (target.closest('[data-item="link"]')) return;
+      }
+      closeLinkPanel();
+    };
+
+    onMounted(() => document.addEventListener("mousedown", onDocumentMousedown));
+    onBeforeUnmount(() => document.removeEventListener("mousedown", onDocumentMousedown));
 
     watch(
       () => props.modelValue,
@@ -212,9 +301,13 @@ export const KEditor = defineComponent({
       const current = editor.value;
       const suite = locale.value;
       const showToolbar = current && groups.value.length > 0;
+      const panel = linkPanel.value;
 
       return (
         <div
+          ref={(el: unknown) => {
+            rootRef.value = el instanceof HTMLElement ? el : null;
+          }}
           class={[
             "k-editor",
             {
@@ -237,14 +330,19 @@ export const KEditor = defineComponent({
                       <button
                         key={item.name}
                         type="button"
+                        data-item={item.name}
                         class={["k-editor-toolbar-item", { "is-active": state.active }]}
                         title={label}
                         aria-label={label}
                         aria-pressed={item.isActive ? state.active : undefined}
                         disabled={state.disabled || props.disabled}
                         onMousedown={(event: MouseEvent) => event.preventDefault()}
-                        onClick={() => {
-                          if (current) item.run(current, toolbarContext);
+                        onClick={(event: MouseEvent) => {
+                          if (!current) return;
+                          const button = event.currentTarget as HTMLElement;
+                          item.run(current, {
+                            requestLink: (target) => requestLink(target, button),
+                          });
                         }}
                       >
                         <ToolbarIcon name={item.icon} />
@@ -253,6 +351,74 @@ export const KEditor = defineComponent({
                   })}
                 </div>
               ))}
+            </div>
+          )}
+          {panel && current && (
+            <div
+              ref={(el: unknown) => {
+                panelRef.value = el instanceof HTMLElement ? el : null;
+              }}
+              class="k-editor-link-panel"
+              role="dialog"
+              aria-label={suite.linkPanel}
+              style={{ top: `${panel.top}px`, left: `${panel.left}px` }}
+              onKeydown={onPanelKeydown}
+            >
+              <label class="k-editor-link-field">
+                <span class="k-editor-link-label">{suite.linkUrl}</span>
+                <input
+                  class="k-editor-link-input"
+                  data-field="href"
+                  type="text"
+                  inputmode="url"
+                  value={panel.href}
+                  placeholder={suite.linkUrlPlaceholder}
+                  onInput={(event: Event) => {
+                    updateLinkField("href", (event.target as HTMLInputElement).value);
+                  }}
+                />
+              </label>
+              <label class="k-editor-link-field">
+                <span class="k-editor-link-label">{suite.linkText}</span>
+                <input
+                  class="k-editor-link-input"
+                  data-field="text"
+                  type="text"
+                  value={panel.text}
+                  placeholder={suite.linkTextPlaceholder}
+                  onInput={(event: Event) => {
+                    updateLinkField("text", (event.target as HTMLInputElement).value);
+                  }}
+                />
+              </label>
+              <div class="k-editor-link-actions">
+                <button
+                  type="button"
+                  class="k-editor-link-action is-primary"
+                  data-action="apply"
+                  onClick={submitLinkPanel}
+                >
+                  {suite.linkApply}
+                </button>
+                {panel.canRemove && (
+                  <button
+                    type="button"
+                    class="k-editor-link-action is-danger"
+                    data-action="remove"
+                    onClick={removeLinkFromPanel}
+                  >
+                    {suite.linkRemove}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  class="k-editor-link-action"
+                  data-action="cancel"
+                  onClick={() => closeLinkPanel(true)}
+                >
+                  {suite.linkCancel}
+                </button>
+              </div>
             </div>
           )}
           <div class="k-editor-content">

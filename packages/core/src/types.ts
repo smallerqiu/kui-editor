@@ -24,10 +24,17 @@ export interface EditorLocale {
   orderedList: string;
   link: string;
   unlink: string;
+  linkPanel: string;
+  linkUrl: string;
+  linkText: string;
+  linkUrlPlaceholder: string;
+  linkTextPlaceholder: string;
+  linkApply: string;
+  linkRemove: string;
+  linkCancel: string;
   clearFormat: string;
   placeholder: string;
   characters: string;
-  linkPrompt: string;
   toolbar: string;
 }
 

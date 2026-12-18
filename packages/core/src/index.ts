@@ -5,3 +5,4 @@ export * from "./locale";
 export * from "./extensions";
 export * from "./toolbar";
 export * from "./codec";
+export * from "./link";

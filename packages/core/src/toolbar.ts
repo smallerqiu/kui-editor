@@ -39,13 +39,28 @@ export type ToolbarIconName =
   | "Unlink"
   | "RemoveFormatting";
 
+/** Locale keys that label a toolbar button; panel/footer/placeholder copy is excluded. */
 export type ToolbarLabelKey = Exclude<
   keyof EditorLocale,
-  "placeholder" | "characters" | "linkPrompt" | "toolbar"
+  | "placeholder"
+  | "characters"
+  | "toolbar"
+  | "linkPanel"
+  | "linkUrl"
+  | "linkText"
+  | "linkUrlPlaceholder"
+  | "linkTextPlaceholder"
+  | "linkApply"
+  | "linkRemove"
+  | "linkCancel"
 >;
 
 export interface ToolbarContext {
-  /** Called by the `link` item. Shells supply a default prompt-based implementation. */
+  /**
+   * Called by the `link` item.
+   * Shells open their built-in link panel anchored to the clicked toolbar button,
+   * unless the user supplied a custom `requestLink` prop.
+   */
   requestLink: (editor: Editor) => void;
 }
 

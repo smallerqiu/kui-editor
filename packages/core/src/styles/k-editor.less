@@ -13,6 +13,7 @@
   --k-editor-radius: var(--kui-border-radius, 6px);
   --k-editor-content-min-height: 120px;
 
+  position: relative;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -117,6 +118,109 @@
   &:disabled {
     opacity: 0.35;
     cursor: not-allowed;
+  }
+}
+
+.k-editor-link-panel {
+  position: absolute;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 288px;
+  max-width: calc(100% - 8px);
+  padding: 10px;
+  border: 1px solid var(--k-editor-border-color);
+  border-radius: var(--k-editor-radius);
+  background: var(--k-editor-surface);
+  box-shadow: var(--kui-box-shadow-secondary, 0 4px 12px rgba(0, 0, 0, 0.12));
+  color: var(--k-editor-text-color);
+  font-size: var(--kui-font-size, 14px);
+  line-height: 1.5;
+}
+
+.k-editor-link-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.k-editor-link-label {
+  color: var(--k-editor-muted-color);
+  font-size: var(--kui-font-size-sm, 12px);
+}
+
+.k-editor-link-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--k-editor-border-color);
+  border-radius: 4px;
+  outline: none;
+  background: var(--k-editor-surface);
+  color: var(--k-editor-text-color);
+  font: inherit;
+  font-size: var(--kui-font-size-sm, 12px);
+  transition:
+    border-color 0.15s ease-in-out,
+    box-shadow 0.15s ease-in-out;
+
+  &::placeholder {
+    color: var(--k-editor-placeholder-color);
+  }
+
+  &:focus {
+    border-color: var(--k-editor-primary);
+    box-shadow: 0 0 0 2px var(--kui-color-primary-2, rgba(84, 169, 255, 0.2));
+  }
+}
+
+.k-editor-link-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.k-editor-link-action {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--k-editor-border-color);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--k-editor-text-color);
+  font: inherit;
+  font-size: var(--kui-font-size-sm, 12px);
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease-in-out,
+    color 0.15s ease-in-out,
+    background-color 0.15s ease-in-out;
+
+  &:hover {
+    border-color: var(--k-editor-primary);
+    color: var(--k-editor-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--k-editor-primary);
+    outline-offset: -2px;
+  }
+
+  &.is-primary {
+    border-color: var(--k-editor-primary);
+    background: var(--k-editor-primary);
+    color: var(--kui-color-white, #fff);
+
+    &:hover {
+      color: var(--kui-color-white, #fff);
+      opacity: 0.85;
+    }
+  }
+
+  &.is-danger:hover {
+    border-color: var(--kui-color-danger, #ff4d4f);
+    color: var(--kui-color-danger, #ff4d4f);
   }
 }
 

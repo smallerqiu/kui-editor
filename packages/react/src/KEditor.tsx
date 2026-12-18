@@ -5,16 +5,22 @@ import {
   useImperativeHandle,
   useMemo,
   useRef,
+  useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import {
   applyLink,
   createEditorExtensions,
   getCharacterCount,
+  getLinkDraft,
+  getLinkInfo,
+  getLinkPanelPosition,
   getToolbarItemState,
   resolveLocale,
   resolveToolbar,
+  submitLink,
   type Editor,
   type EditorChangePayload,
   type EditorLocaleInput,
@@ -47,7 +53,10 @@ export interface KEditorProps {
   autofocus?: boolean;
   /** Set to false for SSR (Next.js); defaults to true in the browser. */
   immediatelyRender?: boolean;
-  /** Custom link handler. Defaults to a prompt() dialog. */
+  /**
+   * Custom link handler that replaces the built-in link panel.
+   * Receives the editor and the href of the link at the current selection ("" when creating one).
+   */
   requestLink?: (editor: Editor, currentHref: string) => void;
   onChange?: (value: string | JSONContent, payload: EditorChangePayload) => void;
   onFocus?: (event: FocusEvent) => void;
@@ -55,6 +64,14 @@ export interface KEditorProps {
   onReady?: (editor: Editor) => void;
   className?: string;
   style?: CSSProperties;
+}
+
+interface LinkPanelState {
+  href: string;
+  text: string;
+  top: number;
+  left: number;
+  canRemove: boolean;
 }
 
 const contentEquals = (
@@ -92,6 +109,13 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
   const initialContentRef = useRef<string | JSONContent>(props.value ?? props.defaultValue ?? "");
   const initialContent = initialContentRef.current;
 
+  const rootRef = useRef<HTMLDivElement>(null);
+  const panelElRef = useRef<HTMLDivElement>(null);
+  const [linkPanel, setLinkPanel] = useState<LinkPanelState | null>(null);
+  const linkPanelRef = useRef<LinkPanelState | null>(null);
+  linkPanelRef.current = linkPanel;
+  const panelOpen = linkPanel !== null;
+
   const extensions = useMemo(
     () =>
       createEditorExtensions({
@@ -114,6 +138,12 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     ({ editor: current }: { editor: Editor }) => emitChange(current),
     [emitChange],
   );
+  const onTransaction = useCallback(() => {
+    // Any document or selection change makes the open link panel stale.
+    if (!linkPanelRef.current) return;
+    linkPanelRef.current = null;
+    setLinkPanel(null);
+  }, []);
   const onBaseFocus = useCallback(({ event }: { event: FocusEvent }) => {
     latest.current.onFocus?.(event);
   }, []);
@@ -124,20 +154,6 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     latest.current.onReady?.(current);
   }, []);
 
-  const requestLink = useCallback((current: Editor) => {
-    const p = latest.current;
-    const currentHref = (current.getAttributes("link").href as string | undefined) ?? "";
-    if (p.requestLink) {
-      p.requestLink(current, currentHref);
-      return;
-    }
-    if (typeof window === "undefined") return;
-    const href = window.prompt(resolveLocale(p.locale).linkPrompt, currentHref);
-    if (href === null) return;
-    applyLink(current, href);
-  }, []);
-  const toolbarContext = useMemo<ToolbarContext>(() => ({ requestLink }), [requestLink]);
-
   const editor = useEditor({
     extensions,
     content: initialContent,
@@ -146,6 +162,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     immediatelyRender: immediatelyRender ?? typeof window !== "undefined",
     shouldRerenderOnTransaction: true,
     onUpdate,
+    onTransaction,
     onFocus: onBaseFocus,
     onBlur: onBaseBlur,
     onCreate,
@@ -165,6 +182,122 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     if (contentEquals(p.value, currentValue)) return;
     editor.commands.setContent(p.value, { emitUpdate: false });
   }, [editor, props.value, props.format]);
+
+  const closeLinkPanel = useCallback(
+    (refocusEditor = false) => {
+      if (linkPanelRef.current) {
+        linkPanelRef.current = null;
+        setLinkPanel(null);
+      }
+      if (refocusEditor) editor?.commands.focus();
+    },
+    [editor],
+  );
+
+  const openLinkPanel = useCallback(
+    (current: Editor, anchor: HTMLElement) => {
+      if (linkPanelRef.current) {
+        closeLinkPanel(true);
+        return;
+      }
+      const root = rootRef.current;
+      if (!root) return;
+      const panel: LinkPanelState = {
+        ...getLinkDraft(current),
+        ...getLinkPanelPosition(root, anchor),
+        canRemove: !!getLinkInfo(current),
+      };
+      linkPanelRef.current = panel;
+      setLinkPanel(panel);
+    },
+    [closeLinkPanel],
+  );
+
+  const requestLink = useCallback(
+    (current: Editor, anchor?: HTMLElement) => {
+      const p = latest.current;
+      const currentHref = (current.getAttributes("link").href as string | undefined) ?? "";
+      if (p.requestLink) {
+        p.requestLink(current, currentHref);
+        return;
+      }
+      if (anchor) openLinkPanel(current, anchor);
+    },
+    [openLinkPanel],
+  );
+
+  const toolbarContextFor = useCallback(
+    (anchor: HTMLElement): ToolbarContext => ({
+      requestLink: (current) => requestLink(current, anchor),
+    }),
+    [requestLink],
+  );
+
+  // Focus and select the URL input whenever the panel transitions from closed to open.
+  useEffect(() => {
+    if (!panelOpen) return;
+    const input = panelElRef.current?.querySelector<HTMLInputElement>('[data-field="href"]');
+    input?.focus();
+    input?.select();
+  }, [panelOpen]);
+
+  // Close on any mousedown outside the panel (the link toolbar button toggles via its own click).
+  useEffect(() => {
+    if (!panelOpen) return;
+    const handleMousedown = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      if (target && typeof target.closest === "function") {
+        if (target.closest(".k-editor-link-panel")) return;
+        if (target.closest('[data-item="link"]')) return;
+      }
+      closeLinkPanel();
+    };
+    document.addEventListener("mousedown", handleMousedown);
+    return () => document.removeEventListener("mousedown", handleMousedown);
+  }, [panelOpen, closeLinkPanel]);
+
+  const updatePanel = useCallback((patch: Partial<LinkPanelState>) => {
+    setLinkPanel((current) => {
+      if (!current) return current;
+      const next = { ...current, ...patch };
+      linkPanelRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const submitLinkPanel = useCallback(() => {
+    const panel = linkPanelRef.current;
+    if (!panel || !editor) return;
+    const result = submitLink(editor, { href: panel.href, text: panel.text });
+    if (result === "invalid") {
+      const input = panelElRef.current?.querySelector<HTMLInputElement>('[data-field="href"]');
+      input?.focus();
+      return;
+    }
+    closeLinkPanel();
+  }, [editor, closeLinkPanel]);
+
+  const removeLinkFromPanel = useCallback(() => {
+    if (editor) applyLink(editor, null);
+    closeLinkPanel();
+  }, [editor, closeLinkPanel]);
+
+  const onPanelKeydown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeLinkPanel(true);
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (event.key === "Enter" && target?.tagName === "INPUT") {
+        event.preventDefault();
+        submitLinkPanel();
+      }
+    },
+    [closeLinkPanel, submitLinkPanel],
+  );
 
   useImperativeHandle(
     ref,
@@ -216,7 +349,12 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     .join(" ");
 
   return (
-    <div className={rootClassName} style={style} aria-disabled={disabled ? "true" : undefined}>
+    <div
+      ref={rootRef}
+      className={rootClassName}
+      style={style}
+      aria-disabled={disabled ? "true" : undefined}
+    >
       {editor && groups.length > 0 && (
         <div className="k-editor-toolbar" role="toolbar" aria-label={locale.toolbar}>
           {groups.map((group) => (
@@ -228,13 +366,14 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
                   <button
                     key={item.name}
                     type="button"
+                    data-item={item.name}
                     className={`k-editor-toolbar-item${state.active ? " is-active" : ""}`}
                     title={label}
                     aria-label={label}
                     aria-pressed={item.isActive ? state.active : undefined}
                     disabled={state.disabled || disabled}
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => item.run(editor, toolbarContext)}
+                    onClick={(event) => item.run(editor, toolbarContextFor(event.currentTarget))}
                   >
                     <ToolbarIcon name={item.icon} />
                   </button>
@@ -242,6 +381,68 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
               })}
             </div>
           ))}
+        </div>
+      )}
+      {linkPanel && (
+        <div
+          ref={panelElRef}
+          className="k-editor-link-panel"
+          role="dialog"
+          aria-label={locale.linkPanel}
+          style={{ top: linkPanel.top, left: linkPanel.left }}
+          onKeyDown={onPanelKeydown}
+        >
+          <label className="k-editor-link-field">
+            <span className="k-editor-link-label">{locale.linkUrl}</span>
+            <input
+              className="k-editor-link-input"
+              data-field="href"
+              type="text"
+              inputMode="url"
+              value={linkPanel.href}
+              placeholder={locale.linkUrlPlaceholder}
+              onChange={(event) => updatePanel({ href: event.target.value })}
+            />
+          </label>
+          <label className="k-editor-link-field">
+            <span className="k-editor-link-label">{locale.linkText}</span>
+            <input
+              className="k-editor-link-input"
+              data-field="text"
+              type="text"
+              value={linkPanel.text}
+              placeholder={locale.linkTextPlaceholder}
+              onChange={(event) => updatePanel({ text: event.target.value })}
+            />
+          </label>
+          <div className="k-editor-link-actions">
+            <button
+              type="button"
+              className="k-editor-link-action is-primary"
+              data-action="apply"
+              onClick={submitLinkPanel}
+            >
+              {locale.linkApply}
+            </button>
+            {linkPanel.canRemove && (
+              <button
+                type="button"
+                className="k-editor-link-action is-danger"
+                data-action="remove"
+                onClick={removeLinkFromPanel}
+              >
+                {locale.linkRemove}
+              </button>
+            )}
+            <button
+              type="button"
+              className="k-editor-link-action"
+              data-action="cancel"
+              onClick={() => closeLinkPanel(true)}
+            >
+              {locale.linkCancel}
+            </button>
+          </div>
         </div>
       )}
       <div className="k-editor-content">
