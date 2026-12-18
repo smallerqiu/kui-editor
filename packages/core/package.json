@@ -1,0 +1,34 @@
+{
+  "name": "@kui-editor/core",
+  "version": "0.1.0",
+  "description": "Framework-agnostic rich text editor core: TipTap preset, toolbar descriptors, locales and styles.",
+  "type": "module",
+  "license": "MIT",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/types/index.d.ts",
+  "style": "./dist/style.css",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./style.css": "./dist/style.css",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tiptap/core": "^3.35.2",
+    "@tiptap/extensions": "^3.35.2",
+    "@tiptap/pm": "^3.35.2",
+    "@tiptap/starter-kit": "^3.35.2"
+  }
+}

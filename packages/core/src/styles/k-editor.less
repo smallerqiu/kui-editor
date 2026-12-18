@@ -1,0 +1,261 @@
+.k-editor {
+  --k-editor-border-color: var(--kui-color-border, #d9d9d9);
+  --k-editor-text-color: var(--kui-color-text, rgba(0, 0, 0, 0.88));
+  --k-editor-muted-color: var(--kui-color-text-description, rgba(0, 0, 0, 0.65));
+  --k-editor-placeholder-color: var(--kui-color-text-placeholder, rgba(0, 0, 0, 0.35));
+  --k-editor-icon-color: var(--kui-color-icon, rgba(0, 0, 0, 0.65));
+  --k-editor-surface: var(--kui-color-bg-container, #fff);
+  --k-editor-primary: var(--kui-color-primary, #54a9ff);
+  --k-editor-hover-bg: var(--kui-color-bg-component-hover, rgba(0, 0, 0, 0.04));
+  --k-editor-active-bg: var(--kui-color-bg-component-active, rgba(0, 0, 0, 0.08));
+  --k-editor-code-bg: var(--kui-color-bg-component, rgba(0, 0, 0, 0.04));
+  --k-editor-disabled-bg: var(--kui-color-bg-component-disabled, rgba(0, 0, 0, 0.04));
+  --k-editor-radius: var(--kui-border-radius, 6px);
+  --k-editor-content-min-height: 120px;
+
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  border: 1px solid var(--k-editor-border-color);
+  border-radius: var(--k-editor-radius);
+  background: var(--k-editor-surface);
+  color: var(--k-editor-text-color);
+  font-family: var(--kui-font-family, inherit);
+  font-size: var(--kui-font-size, 14px);
+  line-height: var(--kui-line-height, 1.571);
+  transition:
+    border-color 0.15s ease-in-out,
+    box-shadow 0.15s ease-in-out;
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  &:hover:not(.is-disabled) {
+    border-color: var(--k-editor-primary);
+  }
+
+  &:focus-within:not(.is-disabled) {
+    border-color: var(--k-editor-primary);
+    box-shadow: 0 0 0 2px var(--kui-color-primary-2, rgba(84, 169, 255, 0.2));
+  }
+}
+
+.k-editor.is-disabled {
+  background: var(--k-editor-disabled-bg);
+  color: var(--kui-color-text-disabled, rgba(0, 0, 0, 0.3));
+  cursor: not-allowed;
+}
+
+.k-editor.is-readonly .k-editor-toolbar {
+  display: none;
+}
+
+.k-editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--k-editor-border-color);
+  user-select: none;
+}
+
+.k-editor-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.k-editor-toolbar-group + .k-editor-toolbar-group {
+  margin-left: 4px;
+  padding-left: 4px;
+  border-left: 1px solid var(--k-editor-border-color);
+}
+
+.k-editor-toolbar-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--k-editor-icon-color);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease-in-out,
+    color 0.15s ease-in-out;
+
+  svg {
+    display: block;
+    width: 16px;
+    height: 16px;
+  }
+
+  &:hover:not(:disabled) {
+    background: var(--k-editor-hover-bg);
+    color: var(--k-editor-text-color);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--k-editor-primary);
+    outline-offset: -2px;
+  }
+
+  &.is-active {
+    background: var(--k-editor-active-bg);
+    color: var(--k-editor-primary);
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+}
+
+.k-editor-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.k-editor-content .ProseMirror {
+  min-height: var(--k-editor-content-min-height);
+  padding: 10px 12px;
+  outline: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+  caret-color: var(--k-editor-text-color);
+
+  > *:first-child {
+    margin-top: 0;
+  }
+
+  > *:last-child {
+    margin-bottom: 0;
+  }
+
+  p {
+    margin: 0 0 0.5em;
+  }
+
+  h1,
+  h2,
+  h3 {
+    margin: 0.8em 0 0.4em;
+    color: var(--kui-color-text-title, var(--k-editor-text-color));
+    font-weight: 600;
+    line-height: var(--kui-line-height-heading, 1.4);
+  }
+
+  h1 {
+    font-size: 24px;
+  }
+
+  h2 {
+    font-size: 20px;
+  }
+
+  h3 {
+    font-size: 16px;
+  }
+
+  a {
+    color: var(--k-editor-primary);
+    cursor: pointer;
+    text-decoration: underline;
+  }
+
+  strong {
+    font-weight: 600;
+  }
+
+  code {
+    padding: 0.15em 0.35em;
+    border-radius: 4px;
+    background: var(--k-editor-code-bg);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.9em;
+  }
+
+  pre {
+    margin: 0.6em 0;
+    padding: 10px 12px;
+    overflow-x: auto;
+    border-radius: var(--k-editor-radius);
+    background: var(--k-editor-code-bg);
+
+    code {
+      padding: 0;
+      background: transparent;
+      font-size: 0.9em;
+    }
+  }
+
+  blockquote {
+    margin: 0.6em 0;
+    padding: 0.1em 0 0.1em 0.8em;
+    border-left: 3px solid var(--k-editor-border-color);
+    color: var(--k-editor-muted-color);
+  }
+
+  ul,
+  ol {
+    margin: 0.4em 0;
+    padding-left: 1.5em;
+  }
+
+  li {
+    margin: 0.15em 0;
+
+    > p {
+      margin: 0;
+    }
+  }
+
+  hr {
+    margin: 0.8em 0;
+    border: none;
+    border-top: 1px solid var(--k-editor-border-color);
+  }
+
+  img {
+    max-width: 100%;
+    height: auto;
+  }
+
+  p.is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    float: left;
+    height: 0;
+    color: var(--k-editor-placeholder-color);
+    pointer-events: none;
+  }
+}
+
+.k-editor-content .ProseMirror-selectednode {
+  outline: 2px solid var(--k-editor-primary);
+}
+
+.k-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 4px 10px;
+  border-top: 1px solid var(--k-editor-border-color);
+  color: var(--k-editor-muted-color);
+  font-size: var(--kui-font-size-sm, 12px);
+  line-height: 1.5;
+}
+
+.k-editor-count.is-limit {
+  color: var(--kui-color-danger, #ff4d4f);
+}

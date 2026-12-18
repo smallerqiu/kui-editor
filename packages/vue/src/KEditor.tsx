@@ -1,0 +1,273 @@
+import { computed, defineComponent, ref, watch } from "vue";
+import { EditorContent, useEditor } from "@tiptap/vue-3";
+import type { PropType } from "vue";
+import {
+  applyLink,
+  createEditorExtensions,
+  getCharacterCount,
+  getToolbarItemState,
+  resolveLocale,
+  resolveToolbar,
+  type Editor,
+  type EditorChangePayload,
+  type EditorLocaleInput,
+  type EditorOutputFormat,
+  type JSONContent,
+  type KEditorHandle,
+  type ToolbarContext,
+  type ToolbarItemName,
+} from "@kui-editor/core";
+import "@kui-editor/core/style.css";
+import { ToolbarIcon } from "./icons";
+
+export interface KEditorProps {
+  /** Bound value via `v-model`. Format follows `format` (html string by default). */
+  modelValue?: string | JSONContent;
+  /** Uncontrolled initial content, used when `modelValue` is not bound. */
+  defaultValue?: string | JSONContent;
+  /** Format of the bound value. Defaults to "html". */
+  format?: EditorOutputFormat;
+  placeholder?: string;
+  readOnly?: boolean;
+  disabled?: boolean;
+  /** Character limit, enforced by the shared CharacterCount extension. */
+  maxLength?: number;
+  /** Toolbar item list in display order, or `false` to hide the toolbar. */
+  toolbar?: ToolbarItemName[] | false;
+  /** Show the footer character counter. Automatically shown when `maxLength` is set. */
+  showCount?: boolean;
+  locale?: EditorLocaleInput;
+  autofocus?: boolean;
+  /** Custom link handler. Defaults to a prompt() dialog. */
+  requestLink?: (editor: Editor, currentHref: string) => void;
+}
+
+export const editorEmits = {
+  "update:modelValue": (value: string | JSONContent) => value !== undefined,
+  change: (_value: string | JSONContent, _payload: EditorChangePayload) => true,
+  focus: (_event: FocusEvent) => true,
+  blur: (_event: FocusEvent) => true,
+  ready: (_editor: Editor) => true,
+};
+
+const contentEquals = (
+  a: string | JSONContent | undefined,
+  b: string | JSONContent | undefined,
+): boolean => {
+  if (a === b) return true;
+  if (typeof a === "string" || typeof b === "string") return false;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+};
+
+const emptyDoc = (): JSONContent => ({ type: "doc", content: [{ type: "paragraph" }] });
+
+export const KEditor = defineComponent({
+  name: "KEditor",
+  props: {
+    modelValue: { type: [String, Object] as PropType<string | JSONContent>, default: undefined },
+    defaultValue: { type: [String, Object] as PropType<string | JSONContent>, default: undefined },
+    format: { type: String as PropType<EditorOutputFormat>, default: "html" },
+    placeholder: { type: String, default: undefined },
+    readOnly: { type: Boolean, default: false },
+    disabled: { type: Boolean, default: false },
+    maxLength: { type: Number, default: undefined },
+    toolbar: {
+      type: [Array, Boolean] as PropType<ToolbarItemName[] | false>,
+      default: undefined,
+    },
+    showCount: { type: Boolean, default: false },
+    locale: {
+      type: [String, Object] as PropType<EditorLocaleInput>,
+      default: undefined,
+    },
+    autofocus: { type: Boolean, default: false },
+    requestLink: {
+      type: Function as PropType<(editor: Editor, currentHref: string) => void>,
+      default: undefined,
+    },
+  },
+  emits: editorEmits,
+  setup(props, { emit, expose }) {
+    const tick = ref(0);
+    const locale = computed(() => resolveLocale(props.locale));
+    const initialPlaceholder = props.placeholder ?? resolveLocale(props.locale).placeholder;
+    const initialContent = props.modelValue ?? props.defaultValue ?? "";
+
+    const emitChange = (editor: Editor) => {
+      const html = editor.getHTML();
+      const json = editor.getJSON();
+      const payload: EditorChangePayload = { html, json, text: editor.getText(), editor };
+      const value = props.format === "json" ? json : html;
+      emit("update:modelValue", value);
+      emit("change", value, payload);
+    };
+
+    const requestLink = (editor: Editor) => {
+      const currentHref = (editor.getAttributes("link").href as string | undefined) ?? "";
+      if (props.requestLink) {
+        props.requestLink(editor, currentHref);
+        return;
+      }
+      if (typeof window === "undefined") return;
+      const href = window.prompt(locale.value.linkPrompt, currentHref);
+      if (href === null) return;
+      applyLink(editor, href);
+    };
+
+    const toolbarContext: ToolbarContext = { requestLink };
+
+    const editor = useEditor({
+      extensions: createEditorExtensions({
+        placeholder: initialPlaceholder,
+        maxLength: props.maxLength,
+      }),
+      content: initialContent,
+      editable: !(props.readOnly || props.disabled),
+      autofocus: props.autofocus ? "end" : false,
+      onUpdate: ({ editor: current }) => emitChange(current),
+      onTransaction: () => {
+        tick.value += 1;
+      },
+      onCreate: ({ editor: current }) => emit("ready", current),
+      onFocus: ({ event }) => emit("focus", event as FocusEvent),
+      onBlur: ({ event }) => emit("blur", event as FocusEvent),
+    });
+
+    watch(
+      () => props.modelValue,
+      (value) => {
+        const current = editor.value;
+        if (!current || value === undefined) return;
+        const currentValue = props.format === "json" ? current.getJSON() : current.getHTML();
+        if (contentEquals(value, currentValue)) return;
+        current.commands.setContent(value, { emitUpdate: false });
+        tick.value += 1;
+      },
+    );
+
+    watch(
+      () => [props.readOnly, props.disabled],
+      () => {
+        editor.value?.setEditable(!(props.readOnly || props.disabled));
+      },
+    );
+
+    const groups = computed(() => {
+      // Re-evaluate toolbar state on every transaction.
+      void tick.value;
+      return resolveToolbar(props.toolbar);
+    });
+
+    const characterCount = computed(() => {
+      void tick.value;
+      return editor.value ? getCharacterCount(editor.value) : 0;
+    });
+
+    const limitReached = computed(
+      () => !!props.maxLength && characterCount.value >= props.maxLength,
+    );
+    const showFooter = computed(() => props.showCount || !!props.maxLength);
+
+    const handle: KEditorHandle = {
+      focus: (position) => {
+        if (position === undefined) editor.value?.commands.focus();
+        else editor.value?.commands.focus(position);
+      },
+      blur: () => {
+        editor.value?.commands.blur();
+      },
+      clear: () => {
+        editor.value?.commands.clearContent();
+      },
+      getHTML: () => editor.value?.getHTML() ?? "",
+      getJSON: () => editor.value?.getJSON() ?? emptyDoc(),
+      getText: () => editor.value?.getText() ?? "",
+      getCharacterCount: () => (editor.value ? getCharacterCount(editor.value) : 0),
+      setContent: (value, _format = "html") => {
+        const current = editor.value;
+        if (!current) return;
+        current.commands.setContent(value, { emitUpdate: false });
+        tick.value += 1;
+        emitChange(current);
+      },
+      isEmpty: () => editor.value?.isEmpty ?? true,
+      undo: () => {
+        editor.value?.commands.undo();
+      },
+      redo: () => {
+        editor.value?.commands.redo();
+      },
+      get editor() {
+        return editor.value;
+      },
+    };
+
+    expose(handle);
+
+    return () => {
+      const current = editor.value;
+      const suite = locale.value;
+      const showToolbar = current && groups.value.length > 0;
+
+      return (
+        <div
+          class={[
+            "k-editor",
+            {
+              "is-disabled": props.disabled,
+              "is-readonly": props.readOnly,
+            },
+          ]}
+          aria-disabled={props.disabled ? "true" : undefined}
+        >
+          {showToolbar && (
+            <div class="k-editor-toolbar" role="toolbar" aria-label={suite.toolbar}>
+              {groups.value.map((group) => (
+                <div class="k-editor-toolbar-group" key={group.name}>
+                  {group.items.map((item) => {
+                    const state = current
+                      ? getToolbarItemState(item, current)
+                      : { active: false, disabled: true };
+                    const label = suite[item.labelKey];
+                    return (
+                      <button
+                        key={item.name}
+                        type="button"
+                        class={["k-editor-toolbar-item", { "is-active": state.active }]}
+                        title={label}
+                        aria-label={label}
+                        aria-pressed={item.isActive ? state.active : undefined}
+                        disabled={state.disabled || props.disabled}
+                        onMousedown={(event: MouseEvent) => event.preventDefault()}
+                        onClick={() => {
+                          if (current) item.run(current, toolbarContext);
+                        }}
+                      >
+                        <ToolbarIcon name={item.icon} />
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          )}
+          <div class="k-editor-content">
+            <EditorContent editor={current} />
+          </div>
+          {showFooter.value && (
+            <div class="k-editor-footer">
+              <span class={["k-editor-count", { "is-limit": limitReached.value }]}>
+                {characterCount.value}
+                {props.maxLength ? ` / ${props.maxLength}` : ` ${suite.characters}`}
+              </span>
+            </div>
+          )}
+        </div>
+      );
+    };
+  },
+});

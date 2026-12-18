@@ -1,0 +1,60 @@
+import type { EditorLocale, EditorLocaleCode, EditorLocaleInput } from "./types";
+
+export const zhCNLocale: EditorLocale = {
+  undo: "撤销",
+  redo: "重做",
+  bold: "加粗",
+  italic: "斜体",
+  underline: "下划线",
+  strike: "删除线",
+  code: "行内代码",
+  heading1: "一级标题",
+  heading2: "二级标题",
+  heading3: "三级标题",
+  blockquote: "引用",
+  bulletList: "无序列表",
+  orderedList: "有序列表",
+  link: "链接",
+  unlink: "取消链接",
+  clearFormat: "清除格式",
+  placeholder: "请输入内容…",
+  characters: "字符",
+  linkPrompt: "请输入链接地址（留空则移除链接）",
+  toolbar: "格式工具栏",
+};
+
+export const enUSLocale: EditorLocale = {
+  undo: "Undo",
+  redo: "Redo",
+  bold: "Bold",
+  italic: "Italic",
+  underline: "Underline",
+  strike: "Strikethrough",
+  code: "Inline code",
+  heading1: "Heading 1",
+  heading2: "Heading 2",
+  heading3: "Heading 3",
+  blockquote: "Quote",
+  bulletList: "Bullet list",
+  orderedList: "Ordered list",
+  link: "Link",
+  unlink: "Remove link",
+  clearFormat: "Clear formatting",
+  placeholder: "Type something…",
+  characters: "characters",
+  linkPrompt: "Enter a link URL (leave empty to remove the link)",
+  toolbar: "Formatting toolbar",
+};
+
+export const locales: Record<EditorLocaleCode, EditorLocale> = {
+  "zh-CN": zhCNLocale,
+  "en-US": enUSLocale,
+};
+
+export const defaultLocaleCode: EditorLocaleCode = "zh-CN";
+
+export function resolveLocale(input?: EditorLocaleInput): EditorLocale {
+  if (!input) return locales[defaultLocaleCode];
+  if (typeof input === "string") return locales[input] ?? locales[defaultLocaleCode];
+  return { ...locales[defaultLocaleCode], ...input };
+}
