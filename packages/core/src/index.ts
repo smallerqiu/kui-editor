@@ -7,3 +7,4 @@ export * from "./toolbar";
 export * from "./codec";
 export * from "./link";
 export * from "./image";
+export * from "./table";

@@ -28,7 +28,8 @@ describe("KEditor (Vue)", () => {
     await nextTick();
     await nextTick();
     expect(wrapper.find(".k-editor-toolbar").exists()).toBe(true);
-    expect(wrapper.findAll(".k-editor-toolbar-group")).toHaveLength(6);
+    expect(wrapper.findAll(".k-editor-toolbar-group")).toHaveLength(7);
+    expect(wrapper.find('button[aria-label="表格"]').exists()).toBe(true);
     expect(wrapper.find('button[aria-label="加粗"]').exists()).toBe(true);
     expect(wrapper.find('[role="toolbar"]').attributes("aria-label")).toBe("格式工具栏");
   });
@@ -276,7 +277,7 @@ describe("KEditor image upload (Vue)", () => {
     const plain = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
     await flush();
     expect(plain.find('button[aria-label="图片"]').exists()).toBe(false);
-    expect(plain.findAll(".k-editor-toolbar-group")).toHaveLength(6);
+    expect(plain.findAll(".k-editor-toolbar-group")).toHaveLength(7);
     expect(plain.find("input.k-editor-file-input").exists()).toBe(false);
 
     const withUpload = mountEditor({
@@ -286,7 +287,7 @@ describe("KEditor image upload (Vue)", () => {
     });
     await flush();
     expect(withUpload.find('button[aria-label="图片"]').exists()).toBe(true);
-    expect(withUpload.findAll(".k-editor-toolbar-group")).toHaveLength(7);
+    expect(withUpload.findAll(".k-editor-toolbar-group")).toHaveLength(8);
     const input = withUpload.find("input.k-editor-file-input");
     expect(input.exists()).toBe(true);
     expect(input.attributes("accept")).toBe("image/*");
@@ -390,5 +391,116 @@ describe("KEditor image upload (Vue)", () => {
     });
     await flush();
     expect(wrapper.find('button[aria-label="图片"]').attributes("disabled")).toBeDefined();
+  });
+});
+
+describe("KEditor table (Vue)", () => {
+  const ready = async (wrapper: ReturnType<typeof mountEditor>) => {
+    await nextTick();
+    await nextTick();
+    return wrapper.vm as unknown as KEditorHandle;
+  };
+
+  const selectText = async (handle: KEditorHandle, text: string) => {
+    let found = -1;
+    handle.editor!.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === text) found = pos + 1;
+    });
+    handle.editor!.commands.setTextSelection(found);
+    await nextTick();
+  };
+
+  it("inserts a table from the toolbar and shows the contextual table bar", async () => {
+    const wrapper = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
+    const handle = await ready(wrapper);
+    handle.editor!.commands.setTextSelection(6);
+    await nextTick();
+
+    expect(wrapper.find(".k-editor-table-bar").exists()).toBe(false);
+    const tableButton = wrapper.find('button[aria-label="表格"]');
+    expect(tableButton.exists()).toBe(true);
+    await tableButton.trigger("click");
+    await nextTick();
+
+    const html = handle.getHTML();
+    expect(html).toContain('<table class="k-editor-table"');
+    expect(html.match(/<th>/g)).toHaveLength(3);
+    expect(html.match(/<td>/g)).toHaveLength(6);
+
+    const bar = wrapper.find(".k-editor-table-bar");
+    expect(bar.exists()).toBe(true);
+    expect(bar.attributes("role")).toBe("toolbar");
+    expect(bar.attributes("aria-label")).toBe("表格操作");
+    expect(bar.findAll("button").map((button) => button.text())).toEqual([
+      "下方插入行",
+      "右侧插入列",
+      "删除行",
+      "删除列",
+      "删除表格",
+    ]);
+    expect(wrapper.find('button[aria-label="表格"]').attributes("disabled")).toBeDefined();
+    const emitted = wrapper.emitted("update:modelValue");
+    expect(emitted?.at(-1)?.[0]).toBe(html);
+  });
+
+  it("runs row, column and table actions from the bar", async () => {
+    const wrapper = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
+    const handle = await ready(wrapper);
+    handle.editor!.commands.setTextSelection(6);
+    await nextTick();
+    await wrapper.find('button[aria-label="表格"]').trigger("click");
+    await nextTick();
+
+    await wrapper.find('[data-table-action="addRowAfter"]').trigger("click");
+    await nextTick();
+    expect(handle.getHTML().match(/<tr>/g)).toHaveLength(4);
+
+    await wrapper.find('[data-table-action="addColumnAfter"]').trigger("click");
+    await nextTick();
+    expect(handle.getHTML().match(/<th>/g)).toHaveLength(4);
+    expect(handle.getHTML().match(/<td>/g)).toHaveLength(12);
+
+    // The cursor sits in the header row, so deleting the row removes the header cells.
+    await wrapper.find('[data-table-action="deleteRow"]').trigger("click");
+    await nextTick();
+    expect(handle.getHTML().match(/<tr>/g)).toHaveLength(3);
+    expect(handle.getHTML()).not.toContain("<th>");
+
+    await wrapper.find('[data-table-action="deleteColumn"]').trigger("click");
+    await nextTick();
+    expect(handle.getHTML().match(/<td>/g)).toHaveLength(9);
+
+    await wrapper.find('[data-table-action="deleteTable"]').trigger("click");
+    await nextTick();
+    expect(handle.getHTML()).not.toContain("<table");
+    expect(wrapper.find(".k-editor-table-bar").exists()).toBe(false);
+  });
+
+  it("disables deleting the last row or column in a single-cell table", async () => {
+    const wrapper = mountEditor({
+      modelValue: undefined,
+      defaultValue:
+        '<table class="k-editor-table"><tbody><tr><td><p>only</p></td></tr></tbody></table>',
+    });
+    const handle = await ready(wrapper);
+    await selectText(handle, "only");
+
+    expect(wrapper.find(".k-editor-table-bar").exists()).toBe(true);
+    expect(wrapper.find('[data-table-action="deleteRow"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.find('[data-table-action="deleteColumn"]').attributes("disabled")).toBeDefined();
+    expect(
+      wrapper.find('[data-table-action="addRowAfter"]').attributes("disabled"),
+    ).toBeUndefined();
+  });
+
+  it("hides the table bar in read-only mode", async () => {
+    const wrapper = mountEditor({
+      modelValue:
+        '<table class="k-editor-table"><tbody><tr><td><p>only</p></td></tr></tbody></table>',
+      readOnly: true,
+    });
+    const handle = await ready(wrapper);
+    await selectText(handle, "only");
+    expect(wrapper.find(".k-editor-table-bar").exists()).toBe(false);
   });
 });

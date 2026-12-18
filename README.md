@@ -92,9 +92,9 @@ Vue 额外支持 `v-model` 与 `@update:modelValue`；React 的值组件遵循 `
 
 ### 工具栏项 `ToolbarItemName`
 
-`undo` `redo` `bold` `italic` `underline` `strike` `code` `heading1` `heading2` `heading3` `blockquote` `bulletList` `orderedList` `link` `unlink` `image` `clearFormat`
+`undo` `redo` `bold` `italic` `underline` `strike` `code` `heading1` `heading2` `heading3` `blockquote` `bulletList` `orderedList` `link` `unlink` `image` `table` `clearFormat`
 
-工具栏布局是纯数据（`ToolbarItemName[]`），Vue 与 React demo 可以逐字对照。相邻同组项合并为一组，组间绘制分隔线。`toolbar` 不传时走 `getDefaultToolbar()`：`image` 只在配置了 `upload` 时自动加入，未配置时默认布局保持原样；显式传入 `toolbar` 且包含 `image` 但没有 `upload` 时，该按钮置灰禁用。
+工具栏布局是纯数据（`ToolbarItemName[]`），Vue 与 React demo 可以逐字对照。相邻同组项合并为一组，组间绘制分隔线。`toolbar` 不传时走 `getDefaultToolbar()`：`image` 只在配置了 `upload` 时自动加入；`table` 始终在默认布局中，光标位于表格内时置灰（插入操作由表格操作栏接管）；显式传入 `toolbar` 且包含 `image` 但没有 `upload` 时，该按钮置灰禁用。
 
 ### 链接面板
 
@@ -129,6 +129,16 @@ const upload = async (file: File) => {
 - **错误原因**：`reason` 为 `accept`（类型不符）、`maxSize`（超过大小上限）或 `failed`（适配器抛错或未返回 `src`；`error` 保留原始异常）。校验错误同步上报，不会等慢上传结束。
 - **节点形态**：`@tiptap/extension-image` 的块级图片 `<img src alt title>`（`inline: false`、`allowBase64: false`，`setContent` 解析 HTML 时会忽略 `data:` 图片地址）；选中图片有高亮边框，`onChange` 的 HTML/JSON 都会包含图片。
 
+### 表格
+
+点击工具栏「表格」会在光标处插入 3×3 表格（首行为 `<th>` 表头，后续为 `<td>`），随后在工具栏下方出现**表格操作栏**，仅在光标/选区位于表格内时显示：
+
+- **操作项**：`下方插入行`、`右侧插入列`、`删除行`、`删除列`、`删除表格`（后三项为危险操作，悬停变红）；只有一行或一列时对应的删除按钮禁用，避免误删整张表。
+- **入口与状态**：表格节点为块级 `table`（`class="k-editor-table"`），`toolbar` 中的 `table` 项在表格内 `isActive=true` 且 `isDisabled=true`；只读/禁用状态下操作栏不渲染（只读时工具栏也隐藏）。
+- **core 辅助**：`insertTable(editor, { rows, cols, withHeaderRow })`、`getTableInfo(editor)`（返回 `{ rows, columns, inHeader }`，不在表格内为 `null`）、`tableActions`（操作栏描述符，含 `danger` 与 `isDisabled`）；默认值 `DEFAULT_TABLE_ROWS = 3`、`DEFAULT_TABLE_COLUMNS = 3`。
+- **HTML/JSON**：走 `@tiptap/extension-table` 的 `TableKit`（固定布局 `resizable: false`），`th`/`td` 内含段落；`onChange` 的 HTML/JSON 与粘贴/解析保持同一 schema。
+- 如需自定义表格尺寸或更多能力（合并/拆分单元格、列宽拖拽、对齐），可在拿到 `ready` 后直接使用 `editor.chain().insertTable(...)` 及 TipTap 原生命令，当前外壳未内置这些 UI。
+
 ### 实例方法 `KEditorHandle`
 
 两个框架完全同名：
@@ -145,7 +155,8 @@ Vue 通过 `defineExpose` 暴露，React 通过 `ref` 转发。
 - **命令逻辑不进外壳**：外壳只做响应式、事件、ref 与 props 映射；能在 core 里用 `Editor` 表达的逻辑（如 `applyLink`、`submitLink`、`getLinkDraft`、`getLinkPanelPosition`、`uploadImages`、`bindImageUploadEvents`、`getToolbarItemState`）必须放在 core，保证两端行为不漂移。面板开关状态、隐藏 file input 与错误事件桥接才留在各自外壳。
 - **链接语义集中在 `core/src/link.ts`**：`normalizeHref`（协议白名单/补全）、`getLinkInfo`（光标需严格在链接内部，或选区被链接完整覆盖，才算「编辑已有链接」）、`getLinkDraft`、`applyLink`、`submitLink`（返回 `applied | removed | invalid`）。改链接行为只改这里，并同时跑两个外壳的链接面板测试。
 - **图片语义集中在 `core/src/image.ts`**：`matchesImageAccept` / `getImageUploadError`（对齐 kui Upload 的 accept 与 KB 上限）、`uploadImages`（校验、并行上传、按原顺序插入、汇总错误）、`getImageFilesFromDataTransfer`、`bindImageUploadEvents`（capture 阶段拦截图片粘贴/拖拽，返回解绑函数）。外壳不要另写校验或插入逻辑。
-- **TipTap 类型增强**：`packages/core/src/extensions.ts` 显式 re-export `@tiptap/extensions` 与 `@tiptap/extension-image` 的选项类型，这样消费端加载 `@tiptap/core` 声明时能拿到 `undo/redo`、`storage.characterCount` 与 `setImage` 的类型；删掉这些 re-export 外壳会报对应命令不存在。
+- **表格语义集中在 `core/src/table.ts`**：`insertTable`（固定默认 3×3 带表头，数值做正整数兜底）、`getTableInfo`（从 `TextSelection` / `CellSelection` / 表格节点选择定位所在表格并统计行、列、表头状态）、`tableActions`（操作栏描述符）。外壳只渲染操作栏、按 `isDisabled` 置灰，不要自行拼命令。
+- **TipTap 类型增强**：`packages/core/src/extensions.ts` 显式 re-export `@tiptap/extensions`、`@tiptap/extension-image` 与 `@tiptap/extension-table` 的选项类型，这样消费端加载 `@tiptap/core` 声明时能拿到 `undo/redo`、`storage.characterCount`、`setImage` 与 `insertTable/addRowAfter/deleteTable` 等命令的类型；删掉这些 re-export 外壳会报对应命令不存在。
 
 ## 脚本
 
@@ -160,11 +171,12 @@ Vue 通过 `defineExpose` 暴露，React 通过 `ref` 转发。
 
 - **Phase 1（已完成）**：`KEditor` 表单输入型 MVP——16 个工具栏项、HTML/JSON 双格式、受控/非受控、只读/禁用、字数上限、中英文 locale、双框架测试。
 - **Phase 2（进行中）**：
-  - 已完成：内置链接面板替代 `prompt()`（Vue/React 行为对齐，含地址规范化、原地编辑、移除、键盘操作、自定义 `requestLink` 覆盖）；图片上传适配（对接 kui Upload 的 `accept`/`maxSize`/`multiple` 约定，支持工具栏选择、粘贴与拖拽，含隐藏 file input 与错误回调）。
-  - 待做：表格；代码块高亮（注意 `highlight.js` 不能进 runtime 依赖）；全屏；Markdown 快捷输入；粘贴清洗规则。
+  - 已完成：内置链接面板替代 `prompt()`（Vue/React 行为对齐，含地址规范化、原地编辑、移除、键盘操作、自定义 `requestLink` 覆盖）；图片上传适配（对接 kui Upload 的 `accept`/`maxSize`/`multiple` 约定，支持工具栏选择、粘贴与拖拽，含隐藏 file input 与错误回调）；表格（工具栏插入 3×3 带表头表格 + 上下文表格操作栏，行/列增删、删除表格、单行单列保护，双框架共用 `tableActions`）。
+  - 待做：代码块高亮（注意 `highlight.js` 不能进 runtime 依赖）；全屏；Markdown 快捷输入；粘贴清洗规则。
 - **Phase 3**：协同（Yjs / Hocuspocus）、@提及（复用 mentions 交互思路）、AI 续写。
 - **接入主库**：先独立发版，稳定后再考虑在 kui-vue / react-kui 增加 `kui-vue/editor` 这类子路径做薄转发，并且不要把 TipTap 依赖带进主包入口。
 - **初始化后不可热改**：`placeholder`、`maxLength` 在编辑器创建时写入 extensions，运行期变更需重建编辑器；`readOnly` / `disabled` / `value` 可响应式更新。
 - **链接面板边界**：面板位置在打开时按视口计算一次并限制在编辑器宽度内，窗口滚动/缩放期间不会跟随按钮移动；超出编辑器可视区域时可能被裁切——需要更复杂的定位时再引入 floating-ui 一类依赖。
 - **图片上传边界**：上传中/进度/取消 UI 尚未内置（适配器可拿到 `AbortSignal`，但暂无取消按钮）；插入位置取批次开始时的选区（期间文档被编辑则按当时选区位置截断后插入）；图片目前没有缩放/对齐/图注工具栏；`upload` 适配器返回的地址不做额外信任校验，服务端应对文件内容与访问权限负责。
+- **表格边界**：表格为固定布局，未内置列宽拖拽、合并/拆分单元格、单元格对齐/底色、表头切换、插入点选行列数的尺寸面板；`getTableInfo` 的行列按节点直接子元素计数，合并单元格时为原始格数；在表格内再次点击工具栏「表格」被禁用（避免嵌套表格），但通过粘贴等方式产生的嵌套结构仍由 TipTap schema 决定；删除光标所在表头行会把该行单元格变为普通 `td`（TipTap 行为），需要保留表头时请先移出表头行再删除。
 - **待补的工程化**：发布流程（changesets 或三包锁步同版本）、ESLint、React Compiler 专项回归、Playwright 行为用例（IME、选区、粘贴、拖拽）、Angular/Svelte 等第三框架暂不考虑。React 19 StrictMode 单实例挂载与 `immediatelyRender={false}` 的 SSR 字符串渲染已有回归测试。

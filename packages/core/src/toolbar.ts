@@ -1,5 +1,6 @@
 import type { EditorLocale } from "./types";
 import type { Editor } from "./types";
+import { insertTable } from "./table";
 
 export type ToolbarItemName =
   | "undo"
@@ -18,10 +19,11 @@ export type ToolbarItemName =
   | "link"
   | "unlink"
   | "image"
+  | "table"
   | "clearFormat";
 
 export type ToolbarGroupName =
-  "history" | "mark" | "heading" | "list" | "link" | "insert" | "clear";
+  "history" | "mark" | "heading" | "list" | "link" | "insert" | "table" | "clear";
 
 export type ToolbarIconName =
   | "Undo"
@@ -40,6 +42,7 @@ export type ToolbarIconName =
   | "Link"
   | "Unlink"
   | "Image"
+  | "Table"
   | "RemoveFormatting";
 
 /** Locale keys that label a toolbar button; panel/footer/placeholder copy is excluded. */
@@ -56,6 +59,12 @@ export type ToolbarLabelKey = Exclude<
   | "linkApply"
   | "linkRemove"
   | "linkCancel"
+  | "tableBar"
+  | "tableAddRow"
+  | "tableAddColumn"
+  | "tableDeleteRow"
+  | "tableDeleteColumn"
+  | "tableDelete"
 >;
 
 export interface ToolbarContext {
@@ -221,6 +230,17 @@ export const toolbarItems: Record<ToolbarItemName, ToolbarItemDescriptor> = {
       ctx.requestImage();
     },
   },
+  table: {
+    name: "table",
+    group: "table",
+    icon: "Table",
+    labelKey: "table",
+    run: (editor) => {
+      insertTable(editor);
+    },
+    isActive: (editor) => editor.isActive("table"),
+    isDisabled: (editor) => editor.isActive("table"),
+  },
   clearFormat: {
     name: "clearFormat",
     group: "clear",
@@ -250,6 +270,7 @@ export const DEFAULT_TOOLBAR: ToolbarItemName[] = [
   "link",
   "unlink",
   "image",
+  "table",
   "clearFormat",
 ];
 

@@ -15,6 +15,7 @@ import {
   Redo,
   RemoveFormatting,
   Strikethrough,
+  Table,
   Underline,
   Undo,
   Unlink,
@@ -38,6 +39,7 @@ const iconMap: Record<ToolbarIconName, SVGPathItem[]> = {
   Link,
   Unlink,
   Image: ImageIcon,
+  Table,
   RemoveFormatting,
 };
 

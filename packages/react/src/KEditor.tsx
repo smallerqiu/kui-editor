@@ -21,10 +21,12 @@ import {
   getLinkDraft,
   getLinkInfo,
   getLinkPanelPosition,
+  getTableInfo,
   getToolbarItemState,
   resolveLocale,
   resolveToolbar,
   submitLink,
+  tableActions,
   uploadImages,
   type Editor,
   type EditorChangePayload,
@@ -406,6 +408,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
   const groups = resolveToolbar(
     toolbar === undefined ? getDefaultToolbar({ imageUpload: !!upload }) : toolbar,
   );
+  const tableInfo = editor ? getTableInfo(editor) : null;
   const count = editor ? getCharacterCount(editor) : 0;
   const limitReached = !!maxLength && count >= maxLength;
   const showFooter = showCount || !!maxLength;
@@ -451,6 +454,29 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
               })}
             </div>
           ))}
+        </div>
+      )}
+      {editor && tableInfo && !(readOnly || disabled) && (
+        <div className="k-editor-table-bar" role="toolbar" aria-label={locale.tableBar}>
+          {tableActions.map((action) => {
+            const label = locale[action.labelKey];
+            const actionDisabled = action.isDisabled ? action.isDisabled(editor) : false;
+            return (
+              <button
+                key={action.name}
+                type="button"
+                data-table-action={action.name}
+                className={`k-editor-table-action${action.danger ? " is-danger" : ""}`}
+                title={label}
+                aria-label={label}
+                disabled={actionDisabled}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => action.run(editor)}
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
       )}
       {upload && (

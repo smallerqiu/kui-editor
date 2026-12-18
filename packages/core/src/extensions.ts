@@ -1,6 +1,7 @@
 import type { Extensions } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
+import { TableKit } from "@tiptap/extension-table";
 import { CharacterCount, Placeholder } from "@tiptap/extensions";
 
 // Re-export the extension option types so the `@tiptap/core` command augmentation
@@ -13,6 +14,14 @@ export type {
 } from "@tiptap/extensions";
 // Same reason as above: loading the Image option types also augments `editor.commands.setImage`.
 export type { ImageOptions, SetImageOptions } from "@tiptap/extension-image";
+// And the table option types load the `editor.commands.insertTable/addRowAfter/...` augmentation.
+export type {
+  TableCellOptions,
+  TableHeaderOptions,
+  TableKitOptions,
+  TableOptions,
+  TableRowOptions,
+} from "@tiptap/extension-table";
 
 export interface EditorPresetOptions {
   /** Placeholder text shown while the document is empty. */
@@ -26,6 +35,7 @@ export interface EditorPresetOptions {
  * StarterKit v3 already bundles bold, italic, underline, strike, code, heading, link,
  * blockquote, lists, code block, horizontal rule and undo/redo.
  * Image is added explicitly (block-level, `<img src alt title>`), with base64 sources disabled.
+ * TableKit adds table/tableRow/tableHeader/tableCell (fixed layout, no drag handles).
  */
 export function createEditorExtensions(options: EditorPresetOptions = {}): Extensions {
   const { placeholder = "", maxLength } = options;
@@ -42,6 +52,12 @@ export function createEditorExtensions(options: EditorPresetOptions = {}): Exten
     Image.configure({
       inline: false,
       allowBase64: false,
+    }),
+    TableKit.configure({
+      table: {
+        resizable: false,
+        HTMLAttributes: { class: "k-editor-table" },
+      },
     }),
     Placeholder.configure({
       placeholder,

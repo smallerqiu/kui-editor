@@ -33,6 +33,13 @@ export interface EditorLocale {
   linkRemove: string;
   linkCancel: string;
   image: string;
+  table: string;
+  tableBar: string;
+  tableAddRow: string;
+  tableAddColumn: string;
+  tableDeleteRow: string;
+  tableDeleteColumn: string;
+  tableDelete: string;
   clearFormat: string;
   placeholder: string;
   characters: string;

@@ -11,10 +11,12 @@ import {
   getLinkDraft,
   getLinkInfo,
   getLinkPanelPosition,
+  getTableInfo,
   getToolbarItemState,
   resolveLocale,
   resolveToolbar,
   submitLink,
+  tableActions,
   uploadImages,
   type Editor,
   type EditorChangePayload,
@@ -326,6 +328,11 @@ export const KEditor = defineComponent({
       return editor.value ? getCharacterCount(editor.value) : 0;
     });
 
+    const tableInfo = computed(() => {
+      void tick.value;
+      return editor.value ? getTableInfo(editor.value) : null;
+    });
+
     const limitReached = computed(
       () => !!props.maxLength && characterCount.value >= props.maxLength,
     );
@@ -426,6 +433,28 @@ export const KEditor = defineComponent({
                   })}
                 </div>
               ))}
+            </div>
+          )}
+          {current && tableInfo.value && !props.readOnly && !props.disabled && (
+            <div class="k-editor-table-bar" role="toolbar" aria-label={suite.tableBar}>
+              {tableActions.map((action) => {
+                const label = suite[action.labelKey];
+                return (
+                  <button
+                    key={action.name}
+                    type="button"
+                    data-table-action={action.name}
+                    class={["k-editor-table-action", { "is-danger": action.danger }]}
+                    title={label}
+                    aria-label={label}
+                    disabled={action.isDisabled ? action.isDisabled(current) : false}
+                    onMousedown={(event: MouseEvent) => event.preventDefault()}
+                    onClick={() => action.run(current)}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
           )}
           {props.upload && (

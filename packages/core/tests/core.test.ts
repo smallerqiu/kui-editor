@@ -2,6 +2,8 @@ import { Editor } from "@tiptap/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_IMAGE_ACCEPT,
+  DEFAULT_TABLE_COLUMNS,
+  DEFAULT_TABLE_ROWS,
   DEFAULT_TOOLBAR,
   applyLink,
   bindImageUploadEvents,
@@ -13,13 +15,16 @@ import {
   getLinkDraft,
   getLinkInfo,
   getLinkPanelPosition,
+  getTableInfo,
   getToolbarItemState,
   matchesImageAccept,
   normalizeHref,
   resolveLocale,
   resolveToolbar,
+  insertTable,
   serializeContent,
   submitLink,
+  tableActions,
   toolbarItems,
   uploadImages,
   type KEditorHandle,
@@ -54,6 +59,7 @@ describe("resolveToolbar", () => {
       "list",
       "link",
       "insert",
+      "table",
       "clear",
     ]);
     expect(groups.flatMap((group) => group.items.map((item) => item.name))).toEqual(
@@ -67,6 +73,7 @@ describe("resolveToolbar", () => {
 
   it("only offers the image item in the default layout when upload is configured", () => {
     expect(getDefaultToolbar()).not.toContain("image");
+    expect(getDefaultToolbar()).toContain("table");
     expect(getDefaultToolbar({ imageUpload: true })).toContain("image");
     expect(getDefaultToolbar({ imageUpload: true })).toEqual(DEFAULT_TOOLBAR);
   });
@@ -171,6 +178,9 @@ describe("locale", () => {
     expect(resolveLocale({ bold: "加粗！" }).italic).toBe("斜体");
     expect(resolveLocale().image).toBe("图片");
     expect(resolveLocale("en-US").image).toBe("Image");
+    expect(resolveLocale().table).toBe("表格");
+    expect(resolveLocale().tableDelete).toBe("删除表格");
+    expect(resolveLocale("en-US").tableAddRow).toBe("Insert row below");
   });
 });
 
@@ -547,5 +557,123 @@ describe("image helpers", () => {
     host.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);
     unbind();
+  });
+});
+
+describe("table helpers", () => {
+  const ctx = { requestLink: () => {}, requestImage: () => {} };
+
+  it("inserts a 3x3 table with a header row through the toolbar item", () => {
+    const editor = createEditor("<p>hello</p>");
+    editor.commands.setTextSelection(6);
+    expect(getTableInfo(editor)).toBeNull();
+    expect(getToolbarItemState(toolbarItems.table, editor)).toEqual({
+      active: false,
+      disabled: false,
+    });
+
+    toolbarItems.table.run(editor, ctx);
+
+    const info = getTableInfo(editor);
+    expect(info).toEqual({
+      rows: DEFAULT_TABLE_ROWS,
+      columns: DEFAULT_TABLE_COLUMNS,
+      inHeader: true,
+    });
+    const html = editor.getHTML();
+    expect(html).toContain('<table class="k-editor-table"');
+    expect(html.match(/<th>/g)).toHaveLength(3);
+    expect(html.match(/<td>/g)).toHaveLength(6);
+    expect(getToolbarItemState(toolbarItems.table, editor)).toEqual({
+      active: true,
+      disabled: true,
+    });
+    expect(editor.getJSON().content?.some((node) => node.type === "table")).toBe(true);
+  });
+
+  it("honours custom shape options", () => {
+    const editor = createEditor("<p>hello</p>");
+    editor.commands.setTextSelection(6);
+    expect(insertTable(editor, { rows: 2, cols: 4, withHeaderRow: false })).toBe(true);
+    expect(getTableInfo(editor)).toEqual({ rows: 2, columns: 4, inHeader: false });
+    const html = editor.getHTML();
+    expect(html.match(/<tr>/g)).toHaveLength(2);
+    expect(html.match(/<th>/g)).toBeNull();
+    expect(html.match(/<td>/g)).toHaveLength(8);
+
+    // Invalid numbers fall back to sane defaults.
+    const another = createEditor("<p>hello</p>");
+    another.commands.setTextSelection(6);
+    insertTable(another, { rows: 0, cols: Number.NaN });
+    expect(getTableInfo(another)).toMatchObject({ rows: 1, columns: DEFAULT_TABLE_COLUMNS });
+  });
+
+  it("adds and deletes rows and columns through the shared descriptors", () => {
+    const editor = createEditor("<p>hello</p>");
+    editor.commands.setTextSelection(6);
+    insertTable(editor);
+
+    const action = (name: string) => tableActions.find((item) => item.name === name)!;
+    action("addRowAfter").run(editor);
+    expect(getTableInfo(editor)).toMatchObject({ rows: 4, columns: 3 });
+    action("addColumnAfter").run(editor);
+    expect(getTableInfo(editor)).toMatchObject({ rows: 4, columns: 4 });
+
+    action("deleteRow").run(editor);
+    expect(getTableInfo(editor)).toMatchObject({ rows: 3, columns: 4 });
+    action("deleteColumn").run(editor);
+    expect(getTableInfo(editor)).toMatchObject({ rows: 3, columns: 3 });
+
+    action("deleteTable").run(editor);
+    expect(getTableInfo(editor)).toBeNull();
+    expect(editor.getHTML()).toBe("<p>hello</p><p></p>");
+    expect(getToolbarItemState(toolbarItems.table, editor).disabled).toBe(false);
+  });
+
+  it("disables deleting the last row or column and marks destructive actions", () => {
+    const editor = createEditor("<p>hello</p>");
+    editor.commands.setTextSelection(6);
+    insertTable(editor, { rows: 1, cols: 1, withHeaderRow: false });
+    const action = (name: string) => tableActions.find((item) => item.name === name)!;
+
+    expect(action("deleteRow").isDisabled?.(editor)).toBe(true);
+    expect(action("deleteColumn").isDisabled?.(editor)).toBe(true);
+    expect(action("addRowAfter").isDisabled).toBeUndefined();
+    expect(tableActions.filter((item) => item.danger).map((item) => item.name)).toEqual([
+      "deleteRow",
+      "deleteColumn",
+      "deleteTable",
+    ]);
+  });
+
+  it("locates the table from a selection inside a cell and updates header state", () => {
+    const editor = createEditor(
+      '<table class="k-editor-table"><tbody><tr><th><p>h</p></th></tr><tr><td><p>c</p></td></tr></tbody></table>',
+    );
+    const textPos = (text: string) => {
+      let found = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.isText && node.text === text) found = pos + 1;
+      });
+      return found;
+    };
+    editor.commands.setTextSelection(textPos("h"));
+    expect(getTableInfo(editor)).toEqual({ rows: 2, columns: 1, inHeader: true });
+    editor.commands.setTextSelection(textPos("c"));
+    const info = getTableInfo(editor);
+    expect(info).toMatchObject({ rows: 2, columns: 1 });
+    if (!info) throw new Error("expected table info");
+    expect(info.inHeader).toBe(false);
+  });
+
+  it("supports selecting the whole table node", () => {
+    const editor = createEditor("<p>before</p>");
+    editor.commands.setTextSelection(7);
+    insertTable(editor, { rows: 2, cols: 2 });
+    const tableNode = editor.getJSON().content?.find((node) => node.type === "table");
+    const tablePos = 7 + 1; // after paragraph node
+    editor.commands.setNodeSelection(tablePos);
+    expect(getTableInfo(editor)).toEqual({ rows: 2, columns: 2, inHeader: false });
+    expect(tableNode).toBeDefined();
   });
 });

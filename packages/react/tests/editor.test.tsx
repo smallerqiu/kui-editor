@@ -21,8 +21,9 @@ describe("KEditor (React)", () => {
   it("renders the grouped toolbar with localized labels", () => {
     const { container } = renderEditor();
     expect(container.querySelector(".k-editor-toolbar")).not.toBeNull();
-    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(6);
+    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(7);
     expect(screen.getByRole("button", { name: "加粗" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "表格" })).toBeDefined();
     expect(screen.getByRole("toolbar").getAttribute("aria-label")).toBe("格式工具栏");
   });
 
@@ -226,11 +227,12 @@ describe("KEditor React 19 regressions", () => {
   it("mounts a single editor under StrictMode and still edits", () => {
     const ref = createRef<KEditorHandle>();
     const onChange = vi.fn();
-    const { container } = render(
+    const { container, unmount } = render(
       <StrictMode>
         <KEditor ref={ref} defaultValue="<p>hello</p>" onChange={onChange} />
       </StrictMode>,
     );
+    cleanups.push(unmount);
     expect(container.querySelectorAll(".ProseMirror")).toHaveLength(1);
     expect(container.querySelectorAll(".k-editor-toolbar")).toHaveLength(1);
 
@@ -256,7 +258,7 @@ describe("KEditor image upload (React)", () => {
   it("does not show the image item when upload is not configured", () => {
     const { container } = renderEditor({ defaultValue: "<p>hello</p>" });
     expect(screen.queryByRole("button", { name: "图片" })).toBeNull();
-    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(6);
+    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(7);
     expect(container.querySelector("input.k-editor-file-input")).toBeNull();
   });
 
@@ -266,7 +268,7 @@ describe("KEditor image upload (React)", () => {
       upload: async () => "https://cdn.test/a.png",
     });
     expect(screen.getByRole("button", { name: "图片" })).toBeDefined();
-    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(7);
+    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(8);
     const input = container.querySelector("input.k-editor-file-input") as HTMLInputElement;
     expect(input.accept).toBe("image/*");
     expect(input.multiple).toBe(true);
@@ -372,5 +374,94 @@ describe("KEditor image upload (React)", () => {
   it("disables an explicitly requested image item when upload is missing", () => {
     renderEditor({ defaultValue: "<p>hello</p>", toolbar: ["bold", "image"] });
     expect(screen.getByRole("button", { name: "图片" })).toHaveProperty("disabled", true);
+  });
+});
+
+describe("KEditor table (React)", () => {
+  const selectText = (ref: React.RefObject<KEditorHandle | null>, text: string) => {
+    let found = -1;
+    ref.current?.editor?.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === text) found = pos + 1;
+    });
+    act(() => {
+      ref.current?.editor?.commands.setTextSelection(found);
+    });
+  };
+
+  it("inserts a table from the toolbar and shows the contextual table bar", () => {
+    const onChange = vi.fn();
+    const { ref } = renderEditor({ defaultValue: "<p>hello</p>", onChange });
+    act(() => {
+      ref.current?.editor?.commands.setTextSelection(6);
+    });
+    expect(document.querySelector(".k-editor-table-bar")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "表格" }));
+
+    const html = ref.current?.getHTML() ?? "";
+    expect(html).toContain('<table class="k-editor-table"');
+    expect(html.match(/<th>/g)).toHaveLength(3);
+    expect(html.match(/<td>/g)).toHaveLength(6);
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe(html);
+
+    const bar = screen.getByRole("toolbar", { name: "表格操作" });
+    expect(Array.from(bar.querySelectorAll("button")).map((button) => button.textContent)).toEqual([
+      "下方插入行",
+      "右侧插入列",
+      "删除行",
+      "删除列",
+      "删除表格",
+    ]);
+    expect(screen.getByRole("button", { name: "表格" })).toHaveProperty("disabled", true);
+  });
+
+  it("runs row, column and table actions from the bar", () => {
+    const { ref } = renderEditor({ defaultValue: "<p>hello</p>" });
+    act(() => {
+      ref.current?.editor?.commands.setTextSelection(6);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "表格" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "下方插入行" }));
+    expect(ref.current?.getHTML().match(/<tr>/g)).toHaveLength(4);
+
+    fireEvent.click(screen.getByRole("button", { name: "右侧插入列" }));
+    expect(ref.current?.getHTML().match(/<th>/g)).toHaveLength(4);
+    expect(ref.current?.getHTML().match(/<td>/g)).toHaveLength(12);
+
+    // The cursor sits in the header row, so deleting the row removes the header cells.
+    fireEvent.click(screen.getByRole("button", { name: "删除行" }));
+    expect(ref.current?.getHTML().match(/<tr>/g)).toHaveLength(3);
+    expect(ref.current?.getHTML()).not.toContain("<th>");
+
+    fireEvent.click(screen.getByRole("button", { name: "删除列" }));
+    expect(ref.current?.getHTML().match(/<td>/g)).toHaveLength(9);
+
+    fireEvent.click(screen.getByRole("button", { name: "删除表格" }));
+    expect(ref.current?.getHTML()).not.toContain("<table");
+    expect(screen.queryByRole("toolbar", { name: "表格操作" })).toBeNull();
+  });
+
+  it("disables deleting the last row or column in a single-cell table", () => {
+    const { ref } = renderEditor({
+      defaultValue:
+        '<table class="k-editor-table"><tbody><tr><td><p>only</p></td></tr></tbody></table>',
+    });
+    selectText(ref, "only");
+
+    expect(screen.getByRole("toolbar", { name: "表格操作" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "删除行" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "删除列" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "下方插入行" })).toHaveProperty("disabled", false);
+  });
+
+  it("hides the table bar in read-only mode", () => {
+    const { ref } = renderEditor({
+      readOnly: true,
+      defaultValue:
+        '<table class="k-editor-table"><tbody><tr><td><p>only</p></td></tr></tbody></table>',
+    });
+    selectText(ref, "only");
+    expect(screen.queryByRole("toolbar", { name: "表格操作" })).toBeNull();
   });
 });

@@ -51,7 +51,8 @@
   cursor: not-allowed;
 }
 
-.k-editor.is-readonly .k-editor-toolbar {
+.k-editor.is-readonly .k-editor-toolbar,
+.k-editor.is-readonly .k-editor-table-bar {
   display: none;
 }
 
@@ -118,6 +119,52 @@
   &:disabled {
     opacity: 0.35;
     cursor: not-allowed;
+  }
+}
+
+.k-editor-table-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--k-editor-border-color);
+  background: var(--k-editor-code-bg);
+  user-select: none;
+}
+
+.k-editor-table-action {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--k-editor-icon-color);
+  font: inherit;
+  font-size: var(--kui-font-size-sm, 12px);
+  line-height: 1.5;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease-in-out,
+    color 0.15s ease-in-out;
+
+  &:hover:not(:disabled) {
+    background: var(--k-editor-hover-bg);
+    color: var(--k-editor-text-color);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--k-editor-primary);
+    outline-offset: -2px;
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  &.is-danger:hover:not(:disabled) {
+    color: var(--kui-color-danger, #ff4d4f);
   }
 }
 
@@ -337,6 +384,43 @@
   img {
     max-width: 100%;
     height: auto;
+  }
+
+  table {
+    width: 100%;
+    margin: 0.6em 0;
+    border-collapse: collapse;
+    table-layout: fixed;
+    overflow: hidden;
+  }
+
+  th,
+  td {
+    position: relative;
+    min-width: 1em;
+    padding: 6px 8px;
+    border: 1px solid var(--k-editor-border-color);
+    text-align: left;
+    vertical-align: top;
+
+    > p {
+      margin: 0;
+    }
+  }
+
+  th {
+    background: var(--k-editor-code-bg);
+    color: var(--kui-color-text-title, var(--k-editor-text-color));
+    font-weight: 600;
+  }
+
+  .selectedCell::after {
+    position: absolute;
+    z-index: 2;
+    inset: 0;
+    background: var(--kui-color-primary-2, rgba(84, 169, 255, 0.2));
+    content: "";
+    pointer-events: none;
   }
 
   p.is-editor-empty:first-child::before {
