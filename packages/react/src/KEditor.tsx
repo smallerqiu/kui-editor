@@ -12,6 +12,7 @@ import {
 } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import {
+  applyFullscreen,
   applyLink,
   bindImageUploadEvents,
   createEditorExtensions,
@@ -28,6 +29,7 @@ import {
   resolveLocale,
   resolveToolbar,
   setCodeBlockLanguage,
+  shouldExitFullscreen,
   submitLink,
   tableActions,
   uploadImages,
@@ -87,6 +89,13 @@ export interface KEditorProps {
    * Read when the editor is created; changing it later requires a remount.
    */
   highlight?: EditorHighlighter;
+  /**
+   * Markdown input shortcuts (`# `, `**bold**`, `[text](url)`, `++underline++`, ...) and
+   * Markdown paste conversions. Read when the editor is created. Defaults to true.
+   */
+  markdownShortcuts?: boolean;
+  /** Clean external HTML pastes through the shared sanitizer. Read when the editor is created. */
+  pasteClean?: boolean;
   /** Called for each rejected or failed image file; other files in the same batch still upload. */
   onUploadError?: (error: EditorUploadError) => void;
   onChange?: (value: string | JSONContent, payload: EditorChangePayload) => void;
@@ -131,6 +140,8 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     immediatelyRender,
     upload,
     highlight,
+    markdownShortcuts = true,
+    pasteClean = true,
     accept,
     multiple = true,
     className,
@@ -151,6 +162,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
   const linkPanelRef = useRef<LinkPanelState | null>(null);
   linkPanelRef.current = linkPanel;
   const panelOpen = linkPanel !== null;
+  const [fullscreen, setFullscreen] = useState(false);
 
   const extensions = useMemo(
     () =>
@@ -158,8 +170,10 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
         placeholder: latest.current.placeholder ?? resolveLocale(latest.current.locale).placeholder,
         maxLength,
         highlighter: highlight,
+        markdownShortcuts,
+        pasteClean,
       }),
-    [props.placeholder, props.locale, maxLength, highlight],
+    [props.placeholder, props.locale, maxLength, highlight, markdownShortcuts, pasteClean],
   );
 
   const emitChange = useCallback((current: Editor) => {
@@ -195,6 +209,8 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     extensions,
     content: initialContent,
     editable: !(readOnly || disabled),
+    enableInputRules: markdownShortcuts,
+    enablePasteRules: markdownShortcuts,
     autofocus: autofocus ? "end" : false,
     immediatelyRender: immediatelyRender ?? typeof window !== "undefined",
     shouldRerenderOnTransaction: true,
@@ -210,6 +226,29 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     if (!editor) return;
     editor.setEditable(editable);
   }, [editor, editable]);
+
+  const toggleFullscreen = useCallback(() => {
+    setFullscreen((value) => !value);
+  }, []);
+
+  // Sync the root class / body scroll lock; the cleanup also unlocks on unmount.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    applyFullscreen(root, fullscreen);
+    return () => applyFullscreen(root, false);
+  }, [fullscreen]);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const handleKeydown = (event: KeyboardEvent) => {
+      if (!shouldExitFullscreen(event, true)) return;
+      event.preventDefault();
+      setFullscreen(false);
+    };
+    document.addEventListener("keydown", handleKeydown);
+    return () => document.removeEventListener("keydown", handleKeydown);
+  }, [fullscreen]);
 
   // Intercept image paste/drop on the editor root (capture phase, before ProseMirror).
   useEffect(() => {
@@ -295,8 +334,9 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     (anchor: HTMLElement): ToolbarContext => ({
       requestLink: (current) => requestLink(current, anchor),
       requestImage,
+      toggleFullscreen,
     }),
-    [requestLink, requestImage],
+    [requestLink, requestImage, toggleFullscreen],
   );
 
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -428,6 +468,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     "k-editor",
     disabled ? "is-disabled" : "",
     readOnly ? "is-readonly" : "",
+    fullscreen ? "is-fullscreen" : "",
     className ?? "",
   ]
     .filter(Boolean)
@@ -445,8 +486,10 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
           {groups.map((group) => (
             <div className="k-editor-toolbar-group" key={group.name}>
               {group.items.map((item) => {
-                const state = getToolbarItemState(item, editor);
-                const label = locale[item.labelKey];
+                const state = getToolbarItemState(item, editor, { fullscreen });
+                const label =
+                  locale[state.active && item.activeLabelKey ? item.activeLabelKey : item.labelKey];
+                const icon = state.active && item.activeIcon ? item.activeIcon : item.icon;
                 return (
                   <button
                     key={item.name}
@@ -460,7 +503,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={(event) => item.run(editor, toolbarContextFor(event.currentTarget))}
                   >
-                    <ToolbarIcon name={item.icon} />
+                    <ToolbarIcon name={icon} />
                   </button>
                 );
               })}

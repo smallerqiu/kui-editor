@@ -12,6 +12,7 @@
   --k-editor-disabled-bg: var(--kui-color-bg-component-disabled, rgba(0, 0, 0, 0.04));
   --k-editor-radius: var(--kui-border-radius, 6px);
   --k-editor-content-min-height: 120px;
+  --k-editor-fullscreen-z-index: 2000;
   --k-editor-token-comment: var(--kui-color-text-placeholder, #6e7781);
   --k-editor-token-keyword: var(--kui-color-danger, #cf222e);
   --k-editor-token-string: var(--kui-color-success, #0a7f3f);
@@ -67,6 +68,21 @@
 .k-editor.is-readonly .k-editor-table-bar,
 .k-editor.is-readonly .k-editor-code-bar {
   display: none;
+}
+
+.k-editor.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: var(--k-editor-fullscreen-z-index);
+  width: auto;
+  height: auto;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+body.k-editor-fullscreen-lock {
+  overflow: hidden;
 }
 
 .k-editor-toolbar {

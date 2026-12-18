@@ -28,7 +28,7 @@ describe("KEditor (Vue)", () => {
     await nextTick();
     await nextTick();
     expect(wrapper.find(".k-editor-toolbar").exists()).toBe(true);
-    expect(wrapper.findAll(".k-editor-toolbar-group")).toHaveLength(8);
+    expect(wrapper.findAll(".k-editor-toolbar-group")).toHaveLength(9);
     expect(wrapper.find('button[aria-label="表格"]').exists()).toBe(true);
     expect(wrapper.find('button[aria-label="加粗"]').exists()).toBe(true);
     expect(wrapper.find('[role="toolbar"]').attributes("aria-label")).toBe("格式工具栏");
@@ -277,7 +277,7 @@ describe("KEditor image upload (Vue)", () => {
     const plain = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
     await flush();
     expect(plain.find('button[aria-label="图片"]').exists()).toBe(false);
-    expect(plain.findAll(".k-editor-toolbar-group")).toHaveLength(8);
+    expect(plain.findAll(".k-editor-toolbar-group")).toHaveLength(9);
     expect(plain.find("input.k-editor-file-input").exists()).toBe(false);
 
     const withUpload = mountEditor({
@@ -287,7 +287,7 @@ describe("KEditor image upload (Vue)", () => {
     });
     await flush();
     expect(withUpload.find('button[aria-label="图片"]').exists()).toBe(true);
-    expect(withUpload.findAll(".k-editor-toolbar-group")).toHaveLength(9);
+    expect(withUpload.findAll(".k-editor-toolbar-group")).toHaveLength(10);
     const input = withUpload.find("input.k-editor-file-input");
     expect(input.exists()).toBe(true);
     expect(input.attributes("accept")).toBe("image/*");
@@ -614,5 +614,158 @@ describe("KEditor code block (Vue)", () => {
     });
     await ready(custom);
     expect(custom.find(".ProseMirror .k-editor-token-keyword").text()).toBe("hello");
+  });
+});
+
+describe("KEditor fullscreen and markdown shortcuts (Vue)", () => {
+  const ready = async (wrapper: ReturnType<typeof mountEditor>) => {
+    await nextTick();
+    await nextTick();
+    return wrapper.vm as unknown as KEditorHandle;
+  };
+
+  const typeText = (handle: KEditorHandle, text: string) => {
+    const view = handle.editor!.view;
+    for (const char of text) {
+      const { from, to } = view.state.selection;
+      const handled = view.someProp("handleTextInput", (handler) =>
+        handler(view, from, to, char, () => view.state.tr.insertText(char, from, to)),
+      );
+      if (!handled) view.dispatch(view.state.tr.insertText(char, from, to));
+    }
+  };
+
+  const pasteHTML = (root: Element, html: string) => {
+    const target = root.querySelector(".ProseMirror") ?? root;
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", {
+      value: {
+        types: ["text/html"],
+        getData: (type: string) => (type === "text/html" ? html : ""),
+      },
+    });
+    target.dispatchEvent(event);
+  };
+
+  it("toggles fullscreen from the toolbar with icon, label and body lock", async () => {
+    const wrapper = mountEditor();
+    await ready(wrapper);
+    const enter = wrapper.find('button[aria-label="全屏"]');
+    expect(enter.exists()).toBe(true);
+    expect(enter.attributes("aria-pressed")).toBe("false");
+    expect(wrapper.classes()).not.toContain("is-fullscreen");
+    expect(document.body.classList.contains("k-editor-fullscreen-lock")).toBe(false);
+
+    await enter.trigger("click");
+    await nextTick();
+
+    expect(wrapper.classes()).toContain("is-fullscreen");
+    expect(document.body.classList.contains("k-editor-fullscreen-lock")).toBe(true);
+    expect(wrapper.find('button[data-item="fullscreen"]').exists()).toBe(true);
+    const exit = wrapper.find('button[aria-label="退出全屏"]');
+    expect(exit.exists()).toBe(true);
+    expect(exit.classes()).toContain("is-active");
+    expect(exit.attributes("aria-pressed")).toBe("true");
+
+    await exit.trigger("click");
+    await nextTick();
+
+    expect(wrapper.classes()).not.toContain("is-fullscreen");
+    expect(document.body.classList.contains("k-editor-fullscreen-lock")).toBe(false);
+    expect(wrapper.find('button[aria-label="全屏"]').exists()).toBe(true);
+  });
+
+  it("exits fullscreen on Escape and releases the lock on unmount", async () => {
+    const wrapper = mountEditor();
+    await ready(wrapper);
+    await wrapper.find('button[aria-label="全屏"]').trigger("click");
+    await nextTick();
+    expect(wrapper.classes()).toContain("is-fullscreen");
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await nextTick();
+    expect(wrapper.classes()).not.toContain("is-fullscreen");
+    expect(document.body.classList.contains("k-editor-fullscreen-lock")).toBe(false);
+
+    await wrapper.find('button[aria-label="全屏"]').trigger("click");
+    await nextTick();
+    expect(document.body.classList.contains("k-editor-fullscreen-lock")).toBe(true);
+    wrapper.unmount();
+    expect(document.body.classList.contains("k-editor-fullscreen-lock")).toBe(false);
+  });
+
+  it("disables fullscreen with the rest of the toolbar when disabled", async () => {
+    const wrapper = mountEditor({ disabled: true });
+    await ready(wrapper);
+    const button = wrapper.find('button[aria-label="全屏"]');
+    expect(button.attributes("disabled")).toBeDefined();
+  });
+
+  it("turns typed markdown into formatted content by default", async () => {
+    const heading = mountEditor({ modelValue: undefined, defaultValue: "<p></p>" });
+    const headingHandle = await ready(heading);
+    headingHandle.editor!.commands.setTextSelection(1);
+    typeText(headingHandle, "## Title ");
+    expect(headingHandle.editor!.isActive("heading", { level: 2 })).toBe(true);
+    expect(headingHandle.getHTML()).toContain("Title");
+
+    const inline = mountEditor({ modelValue: undefined, defaultValue: "<p></p>" });
+    const inlineHandle = await ready(inline);
+    inlineHandle.editor!.commands.setTextSelection(1);
+    typeText(inlineHandle, "**bold** ++under++ [KUI](https://k-ui.cn)");
+    const html = inlineHandle.getHTML();
+    expect(html).toContain("<strong>bold</strong>");
+    expect(html).toContain("<u>under</u>");
+    expect(html).toContain('href="https://k-ui.cn"');
+    expect(html).toContain(">KUI</a>");
+  });
+
+  it("keeps markdown literal when markdownShortcuts is false", async () => {
+    const wrapper = mountEditor({
+      modelValue: undefined,
+      defaultValue: "<p></p>",
+      markdownShortcuts: false,
+    });
+    const handle = await ready(wrapper);
+    handle.editor!.commands.setTextSelection(1);
+    typeText(handle, "# **bold** ++u++ [a](https://k-ui.cn)");
+    const html = handle.getHTML();
+    expect(html).not.toContain("<h1>");
+    expect(html).not.toContain("<strong>");
+    expect(html).not.toContain("<u>");
+    expect(html).not.toContain("<a ");
+    expect(handle.getText()).toContain("# **bold** ++u++");
+  });
+
+  it("sanitizes external HTML pastes before parsing", async () => {
+    const wrapper = mountEditor({ modelValue: undefined, defaultValue: "<p></p>" });
+    const handle = await ready(wrapper);
+    handle.editor!.commands.setTextSelection(1);
+    pasteHTML(
+      wrapper.element,
+      '<div><b style="font-weight:normal"><span style="font-weight:700">Hi</span></b> <a href="javascript:alert(1)">bad</a> <a href="https://k-ui.cn">ok</a></div><script>alert(1)</script><img src="data:image/png;base64,AAAA">',
+    );
+    await nextTick();
+    const html = handle.getHTML();
+    expect(html).toContain("<strong>Hi</strong>");
+    expect(html).toContain('href="https://k-ui.cn"');
+    expect(html).not.toContain("javascript:");
+    expect(html).not.toContain("data:image");
+    expect(html).not.toContain("script");
+    expect(handle.getText()).toContain("bad");
+  });
+
+  it("bypasses paste cleaning when pasteClean is false", async () => {
+    const wrapper = mountEditor({
+      modelValue: undefined,
+      defaultValue: "<p></p>",
+      pasteClean: false,
+    });
+    const handle = await ready(wrapper);
+    const raw = '<p onclick="x">Hi</p>';
+    const transformed = handle.editor!.view.someProp("transformPastedHTML", (handler) =>
+      handler(raw, handle.editor!.view),
+    );
+    expect(transformed).toBe(raw);
   });
 });

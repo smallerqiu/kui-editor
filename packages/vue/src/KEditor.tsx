@@ -2,6 +2,7 @@ import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, w
 import { EditorContent, useEditor } from "@tiptap/vue-3";
 import type { PropType } from "vue";
 import {
+  applyFullscreen,
   applyLink,
   bindImageUploadEvents,
   createEditorExtensions,
@@ -18,6 +19,7 @@ import {
   resolveLocale,
   resolveToolbar,
   setCodeBlockLanguage,
+  shouldExitFullscreen,
   submitLink,
   tableActions,
   uploadImages,
@@ -75,6 +77,13 @@ export interface KEditorProps {
    * Used when the editor is created (changing it later needs a remount).
    */
   highlight?: EditorHighlighter;
+  /**
+   * Markdown input shortcuts (`# `, `**bold**`, `[text](url)`, `++underline++`, ...) and
+   * Markdown paste conversions. Read when the editor is created. Defaults to true.
+   */
+  markdownShortcuts?: boolean;
+  /** Clean external HTML pastes through the shared sanitizer. Read when the editor is created. */
+  pasteClean?: boolean;
 }
 
 export const editorEmits = {
@@ -144,6 +153,8 @@ export const KEditor = defineComponent({
       type: Function as PropType<EditorHighlighter>,
       default: undefined,
     },
+    markdownShortcuts: { type: Boolean, default: true },
+    pasteClean: { type: Boolean, default: true },
   },
   emits: editorEmits,
   setup(props, { emit, expose }) {
@@ -151,11 +162,14 @@ export const KEditor = defineComponent({
     const locale = computed(() => resolveLocale(props.locale));
     const initialPlaceholder = props.placeholder ?? resolveLocale(props.locale).placeholder;
     const initialContent = props.modelValue ?? props.defaultValue ?? "";
+    const initialMarkdownShortcuts = props.markdownShortcuts !== false;
+    const initialPasteClean = props.pasteClean !== false;
 
     const rootRef = ref<HTMLElement | null>(null);
     const panelRef = ref<HTMLElement | null>(null);
     const fileInputRef = ref<HTMLInputElement | null>(null);
     const linkPanel = ref<LinkPanelState | null>(null);
+    const isFullscreen = ref(false);
 
     const emitChange = (editor: Editor) => {
       const html = editor.getHTML();
@@ -171,9 +185,13 @@ export const KEditor = defineComponent({
         placeholder: initialPlaceholder,
         maxLength: props.maxLength,
         highlighter: props.highlight,
+        markdownShortcuts: initialMarkdownShortcuts,
+        pasteClean: initialPasteClean,
       }),
       content: initialContent,
       editable: !(props.readOnly || props.disabled),
+      enableInputRules: initialMarkdownShortcuts,
+      enablePasteRules: initialMarkdownShortcuts,
       autofocus: props.autofocus ? "end" : false,
       onUpdate: ({ editor: current }) => emitChange(current),
       onTransaction: () => {
@@ -234,6 +252,26 @@ export const KEditor = defineComponent({
       if (!input) return;
       input.value = "";
       input.click();
+    };
+
+    const toggleFullscreen = () => {
+      const root = rootRef.value;
+      if (!root) return;
+      const next = !isFullscreen.value;
+      isFullscreen.value = next;
+      applyFullscreen(root, next);
+    };
+
+    const exitFullscreen = () => {
+      if (!isFullscreen.value) return;
+      isFullscreen.value = false;
+      if (rootRef.value) applyFullscreen(rootRef.value, false);
+    };
+
+    const onDocumentKeydown = (event: KeyboardEvent) => {
+      if (!shouldExitFullscreen(event, isFullscreen.value)) return;
+      event.preventDefault();
+      exitFullscreen();
     };
 
     const onFileInputChange = (event: Event) => {
@@ -298,6 +336,7 @@ export const KEditor = defineComponent({
 
     onMounted(() => {
       document.addEventListener("mousedown", onDocumentMousedown);
+      document.addEventListener("keydown", onDocumentKeydown);
       const root = rootRef.value;
       if (root) {
         unbindImageEvents = bindImageUploadEvents(root, () => editor.value, getImageOptions);
@@ -305,6 +344,8 @@ export const KEditor = defineComponent({
     });
     onBeforeUnmount(() => {
       document.removeEventListener("mousedown", onDocumentMousedown);
+      document.removeEventListener("keydown", onDocumentKeydown);
+      exitFullscreen();
       unbindImageEvents?.();
     });
 
@@ -409,6 +450,7 @@ export const KEditor = defineComponent({
             {
               "is-disabled": props.disabled,
               "is-readonly": props.readOnly,
+              "is-fullscreen": isFullscreen.value,
             },
           ]}
           aria-disabled={props.disabled ? "true" : undefined}
@@ -419,9 +461,13 @@ export const KEditor = defineComponent({
                 <div class="k-editor-toolbar-group" key={group.name}>
                   {group.items.map((item) => {
                     const state = current
-                      ? getToolbarItemState(item, current)
+                      ? getToolbarItemState(item, current, { fullscreen: isFullscreen.value })
                       : { active: false, disabled: true };
-                    const label = suite[item.labelKey];
+                    const label =
+                      suite[
+                        state.active && item.activeLabelKey ? item.activeLabelKey : item.labelKey
+                      ];
+                    const icon = state.active && item.activeIcon ? item.activeIcon : item.icon;
                     return (
                       <button
                         key={item.name}
@@ -443,10 +489,11 @@ export const KEditor = defineComponent({
                           item.run(current, {
                             requestLink: (target) => requestLink(target, button),
                             requestImage,
+                            toggleFullscreen,
                           });
                         }}
                       >
-                        <ToolbarIcon name={item.icon} />
+                        <ToolbarIcon name={icon} />
                       </button>
                     );
                   })}

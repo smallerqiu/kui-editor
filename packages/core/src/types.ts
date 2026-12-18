@@ -43,6 +43,8 @@ export interface EditorLocale {
   tableDelete: string;
   codeBar: string;
   codeLanguage: string;
+  fullscreen: string;
+  exitFullscreen: string;
   clearFormat: string;
   placeholder: string;
   characters: string;

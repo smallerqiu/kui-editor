@@ -6,8 +6,16 @@ import {
   DEFAULT_TABLE_COLUMNS,
   DEFAULT_TABLE_ROWS,
   DEFAULT_TOOLBAR,
+  FULLSCREEN_CLASS,
+  FULLSCREEN_LOCK_CLASS,
   HIGHLIGHT_TOKEN_TYPES,
+  applyFullscreen,
   applyLink,
+  cleanPastedHTML,
+  isInternalClipboardHtml,
+  sanitizePastedHref,
+  sanitizePastedImageSrc,
+  shouldExitFullscreen,
   bindImageUploadEvents,
   codeLanguages,
   createEditorExtensions,
@@ -44,21 +52,54 @@ import {
 
 const editors: Editor[] = [];
 
-const createEditor = (
-  content = "<p>hello</p>",
-  options: { maxLength?: number; highlighter?: EditorHighlighter } = {},
-) => {
+interface CreateEditorOptions {
+  maxLength?: number;
+  highlighter?: EditorHighlighter;
+  markdownShortcuts?: boolean;
+  pasteClean?: boolean;
+}
+
+const createEditor = (content = "<p>hello</p>", options: CreateEditorOptions = {}) => {
+  const shortcuts = options.markdownShortcuts !== false;
   const editor = new Editor({
     element: document.createElement("div"),
     extensions: createEditorExtensions({
       placeholder: "请输入内容…",
       maxLength: options.maxLength,
       highlighter: options.highlighter,
+      markdownShortcuts: options.markdownShortcuts,
+      pasteClean: options.pasteClean,
     }),
+    enableInputRules: shortcuts,
+    enablePasteRules: shortcuts,
     content,
   });
   editors.push(editor);
   return editor;
+};
+
+/** Type text through ProseMirror's handleTextInput chain, so input rules run like real typing. */
+const typeText = (editor: Editor, text: string): void => {
+  const { view } = editor;
+  for (const char of text) {
+    const { from, to } = view.state.selection;
+    const handled = view.someProp("handleTextInput", (handler) =>
+      handler(view, from, to, char, () => view.state.tr.insertText(char, from, to)),
+    );
+    if (!handled) view.dispatch(view.state.tr.insertText(char, from, to));
+  }
+};
+
+/** Paste HTML by dispatching a real paste event on the ProseMirror DOM node. */
+const pasteHTML = (editor: Editor, html: string, plain = ""): void => {
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", {
+    value: {
+      types: plain ? ["text/html", "text/plain"] : ["text/html"],
+      getData: (type: string) => (type === "text/html" ? html : type === "text/plain" ? plain : ""),
+    },
+  });
+  editor.view.dom.dispatchEvent(event);
 };
 
 const findTextPos = (editor: Editor, text: string): number => {
@@ -96,6 +137,7 @@ describe("resolveToolbar", () => {
       "insert",
       "table",
       "clear",
+      "view",
     ]);
     expect(groups.flatMap((group) => group.items.map((item) => item.name))).toEqual(
       DEFAULT_TOOLBAR,
@@ -121,7 +163,7 @@ describe("resolveToolbar", () => {
 });
 
 describe("toolbar commands", () => {
-  const ctx = { requestLink: () => {}, requestImage: () => {} };
+  const ctx = { requestLink: () => {}, requestImage: () => {}, toggleFullscreen: () => {} };
 
   it("toggles marks through the shared descriptors", () => {
     const editor = createEditor();
@@ -162,7 +204,11 @@ describe("toolbar commands", () => {
   it("routes the image item to requestImage", () => {
     const requestImage = vi.fn();
     const editor = createEditor("<p>hello</p>");
-    toolbarItems.image.run(editor, { requestLink: () => {}, requestImage });
+    toolbarItems.image.run(editor, {
+      requestLink: () => {},
+      requestImage,
+      toggleFullscreen: () => {},
+    });
     expect(requestImage).toHaveBeenCalledTimes(1);
   });
 
@@ -599,7 +645,7 @@ describe("image helpers", () => {
 });
 
 describe("table helpers", () => {
-  const ctx = { requestLink: () => {}, requestImage: () => {} };
+  const ctx = { requestLink: () => {}, requestImage: () => {}, toggleFullscreen: () => {} };
 
   it("inserts a 3x3 table with a header row through the toolbar item", () => {
     const editor = createEditor("<p>hello</p>");
@@ -881,7 +927,7 @@ describe("code highlighting", () => {
 });
 
 describe("code block toolbar item and decorations", () => {
-  const ctx = { requestLink: () => {}, requestImage: () => {} };
+  const ctx = { requestLink: () => {}, requestImage: () => {}, toggleFullscreen: () => {} };
 
   it("toggles a code block from the toolbar and tracks active state", () => {
     const editor = createEditor("<p>hello</p>");
@@ -962,5 +1008,427 @@ describe("code block toolbar item and decorations", () => {
       highlighter,
     });
     expect(custom.view.dom.querySelector(".k-editor-token-keyword")?.textContent).toBe("hello");
+  });
+});
+
+describe("fullscreen helper and toolbar item", () => {
+  it("toggles the fullscreen class and body scroll lock", () => {
+    const root = document.createElement("div");
+    applyFullscreen(root, true);
+    expect(root.classList.contains(FULLSCREEN_CLASS)).toBe(true);
+    expect(document.body.classList.contains(FULLSCREEN_LOCK_CLASS)).toBe(true);
+    applyFullscreen(root, false);
+    expect(root.classList.contains(FULLSCREEN_CLASS)).toBe(false);
+    expect(document.body.classList.contains(FULLSCREEN_LOCK_CLASS)).toBe(false);
+    // Unlocking a root that was not fullscreen keeps the body untouched.
+    const other = document.createElement("div");
+    applyFullscreen(root, true);
+    applyFullscreen(other, false);
+    expect(root.classList.contains(FULLSCREEN_CLASS)).toBe(true);
+    expect(document.body.classList.contains(FULLSCREEN_LOCK_CLASS)).toBe(true);
+    applyFullscreen(root, false);
+    expect(document.body.classList.contains(FULLSCREEN_LOCK_CLASS)).toBe(false);
+  });
+
+  it("reference-counts the body lock across several fullscreen roots", () => {
+    const first = document.createElement("div");
+    const second = document.createElement("div");
+    applyFullscreen(first, true);
+    applyFullscreen(second, true);
+    expect(document.body.classList.contains(FULLSCREEN_LOCK_CLASS)).toBe(true);
+    applyFullscreen(first, false);
+    expect(first.classList.contains(FULLSCREEN_CLASS)).toBe(false);
+    expect(second.classList.contains(FULLSCREEN_CLASS)).toBe(true);
+    expect(document.body.classList.contains(FULLSCREEN_LOCK_CLASS)).toBe(true);
+    applyFullscreen(second, false);
+    expect(document.body.classList.contains(FULLSCREEN_LOCK_CLASS)).toBe(false);
+  });
+
+  it("only treats Escape while active as an exit request", () => {
+    expect(shouldExitFullscreen({ key: "Escape" }, true)).toBe(true);
+    expect(shouldExitFullscreen({ key: "Escape" }, false)).toBe(false);
+    expect(shouldExitFullscreen({ key: "Enter" }, true)).toBe(false);
+  });
+
+  it("describes the fullscreen item and routes toggles to the shell", () => {
+    const editor = createEditor();
+    const toggleFullscreen = vi.fn();
+    const item = toolbarItems.fullscreen;
+    expect(item.group).toBe("view");
+    expect(item.labelKey).toBe("fullscreen");
+    expect(item.activeLabelKey).toBe("exitFullscreen");
+    expect(item.icon).toBe("Maximize");
+    expect(item.activeIcon).toBe("Minimize");
+    expect(getToolbarItemState(item, editor)).toEqual({ active: false, disabled: false });
+    expect(getToolbarItemState(item, editor, { fullscreen: true }).active).toBe(true);
+    item.run(editor, { requestLink: () => {}, requestImage: () => {}, toggleFullscreen });
+    expect(toggleFullscreen).toHaveBeenCalledTimes(1);
+    expect(DEFAULT_TOOLBAR).toContain("fullscreen");
+    expect(resolveLocale().fullscreen).toBe("全屏");
+    expect(resolveLocale("en-US").exitFullscreen).toBe("Exit fullscreen");
+  });
+});
+
+describe("markdown shortcuts", () => {
+  const typeFromStart = (text: string, options: CreateEditorOptions = {}) => {
+    const editor = createEditor("<p></p>", options);
+    editor.commands.setTextSelection(1);
+    typeText(editor, text);
+    return editor;
+  };
+
+  it("converts block prefixes for headings, quotes and lists", () => {
+    const h1 = typeFromStart("# ");
+    expect(h1.isActive("heading", { level: 1 })).toBe(true);
+    const h2 = typeFromStart("## ");
+    expect(h2.isActive("heading", { level: 2 })).toBe(true);
+    const h3 = typeFromStart("### ");
+    expect(h3.isActive("heading", { level: 3 })).toBe(true);
+    const quote = typeFromStart("> ");
+    expect(quote.isActive("blockquote")).toBe(true);
+    const bullet = typeFromStart("- ");
+    expect(bullet.isActive("bulletList")).toBe(true);
+    const ordered = typeFromStart("1. ");
+    expect(ordered.isActive("orderedList")).toBe(true);
+  });
+
+  it("converts inline markdown syntax including the ++underline++ shortcut", () => {
+    expect(typeFromStart("**bold**").getHTML()).toContain("<strong>bold</strong>");
+    expect(typeFromStart("*italic*").getHTML()).toContain("<em>italic</em>");
+    expect(typeFromStart("~~strike~~").getHTML()).toContain("<s>strike</s>");
+    expect(typeFromStart("`code`").getHTML()).toContain("<code>code</code>");
+    expect(typeFromStart("++underline++").getHTML()).toContain("<u>underline</u>");
+    const html = typeFromStart("**bold** and ++under++").getHTML();
+    expect(html).toContain("<strong>bold</strong>");
+    expect(html).toContain("<u>under</u>");
+  });
+
+  it("does not convert unfinished inline markers", () => {
+    const editor = typeFromStart("a ++ b ++");
+    expect(editor.getHTML()).not.toContain("<u>");
+    expect(editor.getText()).toBe("a ++ b ++");
+  });
+
+  it("creates markdown links and images", () => {
+    const link = typeFromStart("[KUI](https://k-ui.cn)");
+    expect(link.getHTML()).toContain('href="https://k-ui.cn"');
+    expect(link.getText()).toBe("KUI");
+
+    const titled = typeFromStart('[Docs](https://k-ui.cn/docs "Guide")');
+    expect(titled.getHTML()).toContain('href="https://k-ui.cn/docs"');
+    expect(titled.getHTML()).toContain('title="Guide"');
+
+    const image = typeFromStart("![logo](https://k-ui.cn/logo.png)");
+    expect(image.getHTML()).toContain('<img src="https://k-ui.cn/logo.png" alt="logo">');
+  });
+
+  it("rejects unsafe markdown links", () => {
+    const editor = typeFromStart("[bad](javascript:alert(1))");
+    expect(editor.getHTML()).not.toContain("href=");
+  });
+
+  it("converts code fences with a language and horizontal rules", () => {
+    const code = typeFromStart("```js ");
+    expect(code.isActive("codeBlock")).toBe(true);
+    expect(getCodeBlockInfo(code)).toEqual({ language: "javascript" });
+
+    const plain = typeFromStart("``` ");
+    expect(plain.isActive("codeBlock")).toBe(true);
+    expect(getCodeBlockInfo(plain)).toEqual({ language: "text" });
+
+    const hr = typeFromStart("---");
+    expect(hr.getHTML()).toContain("<hr>");
+  });
+
+  it("disables shortcuts when markdownShortcuts is false", () => {
+    const editor = createEditor("<p></p>", { markdownShortcuts: false });
+    editor.commands.setTextSelection(1);
+    typeText(editor, "# **bold** ++u++ [x](https://k-ui.cn)");
+    const html = editor.getHTML();
+    expect(html).not.toContain("<h1>");
+    expect(html).not.toContain("<strong>");
+    expect(html).not.toContain("<u>");
+    expect(html).not.toContain("<a ");
+    expect(editor.getText()).toContain("# **bold** ++u++");
+  });
+});
+
+describe("paste cleaning", () => {
+  it("drops dangerous tags with their content and keeps clean markup", () => {
+    expect(
+      cleanPastedHTML(
+        "<style>p{color:red}</style><script>alert(1)</script><p>Hello <strong>world</strong></p><iframe src='x'>x</iframe>",
+      ),
+    ).toBe("<p>Hello <strong>world</strong></p>");
+    expect(cleanPastedHTML("<svg><script>x</script></svg><p>ok</p>")).toBe("<p>ok</p>");
+    expect(cleanPastedHTML("<form><input value='x'><button>Go</button></form><p>after</p>")).toBe(
+      "<p>after</p>",
+    );
+    expect(cleanPastedHTML("")).toBe("");
+    expect(cleanPastedHTML(" <!-- only a comment --> ")).toBe("");
+  });
+
+  it("escapes text and rebuilds plain text into a paragraph", () => {
+    expect(cleanPastedHTML("<p>a &amp; b &lt; c</p>")).toBe("<p>a &amp; b &lt; c</p>");
+    expect(cleanPastedHTML("a < b & c")).toBe("<p>a &lt; b &amp; c</p>");
+  });
+
+  it("normalizes semantic tags and inline styles into editor marks", () => {
+    expect(
+      cleanPastedHTML("<p><b>a</b><i>b</i><u>c</u><s>d</s><del>e</del><code>f</code></p>"),
+    ).toBe("<p><strong>a</strong><em>b</em><u>c</u><s>d</s><s>e</s><code>f</code></p>");
+    expect(cleanPastedHTML("<p><em>x</em><ins>y</ins><strike>z</strike><kbd>k</kbd></p>")).toBe(
+      "<p><em>x</em><u>y</u><s>z</s><code>k</code></p>",
+    );
+    expect(
+      cleanPastedHTML(
+        '<p><span style="font-weight: 700">bold</span> <span style="font-style: italic">italic</span> <span style="text-decoration: underline">under</span> <span style="text-decoration: line-through">del</span></p>',
+      ),
+    ).toBe("<p><strong>bold</strong> <em>italic</em> <u>under</u> <s>del</s></p>");
+    // Explicit `normal` wins over the tag, as in Google Docs clipboard wrappers.
+    expect(
+      cleanPastedHTML(
+        '<p><b style="font-weight:400">plain</b> <strong style="font-weight:700">heavy</strong> <i style="font-style: normal">upright</i></p>',
+      ),
+    ).toBe("<p>plain <strong>heavy</strong> upright</p>");
+    // Nested marks are not duplicated.
+    expect(cleanPastedHTML("<p><strong><strong>x</strong></strong><em><b>y</b></em></p>")).toBe(
+      "<p><strong>x</strong><em><strong>y</strong></em></p>",
+    );
+  });
+
+  it("keeps small inline wrappers without their styles or classes", () => {
+    expect(
+      cleanPastedHTML(
+        '<p style="color:red" class="p1" id="x"><span style="font-size:20px;color:blue" class="c1">text</span> <mark data-x="1">marked</mark></p>',
+      ),
+    ).toBe("<p>text marked</p>");
+  });
+
+  it("keeps safe links, preserves relative hrefs and unwraps unsafe ones", () => {
+    expect(
+      cleanPastedHTML(
+        '<p><a href="https://k-ui.cn" title="KUI" target="_blank" onclick="evil()" style="color:red">site</a></p>',
+      ),
+    ).toBe('<p><a href="https://k-ui.cn" title="KUI">site</a></p>');
+    expect(cleanPastedHTML('<p><a href="/docs?a=1#top">docs</a></p>')).toBe(
+      '<p><a href="/docs?a=1#top">docs</a></p>',
+    );
+    expect(
+      cleanPastedHTML('<p><a href="mailto:hi@k-ui.cn">mail</a> <a href="tel:+86123">tel</a></p>'),
+    ).toBe('<p><a href="mailto:hi@k-ui.cn">mail</a> <a href="tel:+86123">tel</a></p>');
+    expect(cleanPastedHTML('<p><a href="javascript:alert(1)">bad</a></p>')).toBe("<p>bad</p>");
+    expect(cleanPastedHTML('<p><a href="java\tscript:alert(1)">bad</a></p>')).toBe("<p>bad</p>");
+    expect(cleanPastedHTML('<p><a href="data:text/html,&lt;script&gt;">bad</a></p>')).toBe(
+      "<p>bad</p>",
+    );
+    expect(cleanPastedHTML('<p><a href="vbscript:msgbox(1)">bad</a></p>')).toBe("<p>bad</p>");
+    expect(cleanPastedHTML('<p><a href="file:///etc/passwd">bad</a></p>')).toBe("<p>bad</p>");
+    expect(cleanPastedHTML("<p><a>no href</a></p>")).toBe("<p>no href</p>");
+  });
+
+  it("sanitizes image sources and hoists block images out of paragraphs", () => {
+    expect(
+      cleanPastedHTML(
+        '<p><img src="https://k-ui.cn/a.png" alt="A" title="T" onerror="evil()" style="width:99px" srcset="x.png 2x"></p>',
+      ),
+    ).toBe('<img src="https://k-ui.cn/a.png" alt="A" title="T">');
+    expect(cleanPastedHTML('<p><img src="/img/a.png" alt="rel"></p>')).toBe(
+      '<img src="/img/a.png" alt="rel">',
+    );
+    expect(cleanPastedHTML('<p><img src="//cdn.k-ui.cn/a.png"></p>')).toBe(
+      '<img src="//cdn.k-ui.cn/a.png" alt="">',
+    );
+    expect(cleanPastedHTML('<p><img src="data:image/png;base64,AAAA" alt="x"></p>')).toBe("");
+    expect(cleanPastedHTML('<p><img src="javascript:alert(1)" alt="x"></p>')).toBe("");
+    expect(cleanPastedHTML('<p><img src="vbscript:x" alt="x"></p>')).toBe("");
+    expect(cleanPastedHTML('<p>before <img src="https://k-ui.cn/a.png" alt="a"> after</p>')).toBe(
+      '<p>before </p><img src="https://k-ui.cn/a.png" alt="a"><p> after</p>',
+    );
+    expect(
+      cleanPastedHTML(
+        '<span><a href="https://k-ui.cn"><img src="https://k-ui.cn/a.png" alt="a"></a></span>',
+      ),
+    ).toBe('<img src="https://k-ui.cn/a.png" alt="a">');
+  });
+
+  it("flattens block containers and drops empty paragraphs and comments", () => {
+    expect(
+      cleanPastedHTML(
+        "<!--StartFragment--><div>one</div><div><p>two</p></div><section><h2>Title</h2><p>body</p></section>",
+      ),
+    ).toBe("<p>one</p><p>two</p><h2>Title</h2><p>body</p>");
+    expect(cleanPastedHTML("<h1>H1</h1><h3>H3</h3><h4>H4</h4><h6>H6</h6>")).toBe(
+      "<h1>H1</h1><h3>H3</h3><p>H4</p><p>H6</p>",
+    );
+    expect(cleanPastedHTML("<p>&nbsp;</p><p>keep</p><p><br></p><p>a<!--x-->b</p>")).toBe(
+      "<p>keep</p><p>ab</p>",
+    );
+    expect(cleanPastedHTML("<blockquote><p>quote</p></blockquote>")).toBe(
+      "<blockquote><p>quote</p></blockquote>",
+    );
+    expect(cleanPastedHTML("<blockquote>bare text</blockquote>")).toBe(
+      "<blockquote><p>bare text</p></blockquote>",
+    );
+  });
+
+  it("normalizes lists and keeps nested lists and ordered start", () => {
+    expect(
+      cleanPastedHTML("<ul><li>One</li><li><p>Two</p><ul><li>Nested</li></ul></li><li></li></ul>"),
+    ).toBe("<ul><li><p>One</p></li><li><p>Two</p><ul><li><p>Nested</p></li></ul></li></ul>");
+    expect(cleanPastedHTML('<ol start="3"><li>Third</li></ol>')).toBe(
+      '<ol start="3"><li><p>Third</p></li></ol>',
+    );
+    expect(cleanPastedHTML('<ol start="1"><li>First</li></ol>')).toBe(
+      "<ol><li><p>First</p></li></ol>",
+    );
+    expect(cleanPastedHTML("<ul><span>text</span></ul>")).toBe("");
+  });
+
+  it("cleans code blocks, keeps safe language classes and drops empty ones", () => {
+    expect(
+      cleanPastedHTML('<pre><code class="language-js">const a = 1 &lt; 2;\n</code></pre>'),
+    ).toBe('<pre><code class="language-js">const a = 1 &lt; 2;</code></pre>');
+    expect(
+      cleanPastedHTML(
+        '<pre><code class="language-js hljs"><span class="hljs-keyword">const</span> x = 1;</code></pre>',
+      ),
+    ).toBe('<pre><code class="language-js">const x = 1;</code></pre>');
+    expect(
+      cleanPastedHTML('<pre class="lang-python"><code>print(1)\r\nprint(2)\r\n</code></pre>'),
+    ).toBe('<pre><code class="language-python">print(1)\nprint(2)</code></pre>');
+    expect(cleanPastedHTML("<pre>raw</pre>")).toBe("<pre><code>raw</code></pre>");
+    expect(cleanPastedHTML('<pre><code class="language-js&amp;evil">x</code></pre>')).toBe(
+      "<pre><code>x</code></pre>",
+    );
+    expect(cleanPastedHTML("<pre><code></code></pre><pre><code>\n</code></pre>")).toBe("");
+  });
+
+  it("cleans tables, keeps valid spans and drops nested tables", () => {
+    expect(
+      cleanPastedHTML(
+        '<table class="t" style="width:100%"><thead><tr><th colspan="2" style="width:10px" onclick="x">H</th></tr></thead><tbody><tr><td>A</td><td><p>B</p></td></tr></tbody></table>',
+      ),
+    ).toBe(
+      '<table><tr><th colspan="2"><p>H</p></th></tr><tr><td><p>A</p></td><td><p>B</p></td></tr></table>',
+    );
+    expect(
+      cleanPastedHTML(
+        '<table><tr><td rowspan="2">A</td><td colspan="1">B</td><td colspan="0">C</td></tr></table>',
+      ),
+    ).toBe(
+      '<table><tr><td rowspan="2"><p>A</p></td><td><p>B</p></td><td><p>C</p></td></tr></table>',
+    );
+    expect(
+      cleanPastedHTML(
+        "<table><tr><td><table><tr><td>inner</td></tr></table>after</td></tr></table>",
+      ),
+    ).toBe("<table><tr><td><p>after</p></td></tr></table>");
+    expect(cleanPastedHTML("<table><tr></tr></table>")).toBe("");
+  });
+
+  it("cleans Google Docs and Word style clipboard HTML", () => {
+    expect(
+      cleanPastedHTML(
+        '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><p dir="ltr" style="line-height:1.38"><span style="font-weight:700">Title</span></p></b>',
+      ),
+    ).toBe("<p><strong>Title</strong></p>");
+    expect(
+      cleanPastedHTML(
+        '<p class="MsoNormal"><b>Hello</b> <span style="font-family:Consolas">world</span><o:p></o:p></p>',
+      ),
+    ).toBe("<p><strong>Hello</strong> world</p>");
+  });
+
+  it("exposes URL helpers and detects internal ProseMirror clipboard HTML", () => {
+    expect(sanitizePastedHref(" https://k-ui.cn ")).toBe("https://k-ui.cn");
+    expect(sanitizePastedHref("javascript:alert(1)")).toBe("");
+    expect(sanitizePastedHref("/relative")).toBe("/relative");
+    expect(sanitizePastedImageSrc("https://k-ui.cn/a.png")).toBe("https://k-ui.cn/a.png");
+    expect(sanitizePastedImageSrc("/a.png")).toBe("/a.png");
+    expect(sanitizePastedImageSrc("data:image/png;base64,AA")).toBe("");
+    expect(sanitizePastedImageSrc("JAVA\tSCRIPT:alert(1)")).toBe("");
+    expect(isInternalClipboardHtml('<p data-pm-slice="1 1 []">x</p>')).toBe(true);
+    expect(
+      isInternalClipboardHtml(
+        '<p data-pm-slice="1 1 {&quot;type&quot;:&quot;paragraph&quot;}">x</p>',
+      ),
+    ).toBe(true);
+    expect(isInternalClipboardHtml('<p data-pm-slice="2 3 -1 [&quot;listItem&quot;]">x</p>')).toBe(
+      true,
+    );
+    expect(isInternalClipboardHtml('<p data-pm-slice="bad">x</p>')).toBe(false);
+    expect(isInternalClipboardHtml('<p data-x="1">x</p>')).toBe(false);
+  });
+});
+
+describe("PasteClean extension", () => {
+  it("cleans external HTML through transformPastedHTML and passes internal slices through", () => {
+    const editor = createEditor("<p></p>");
+    const transformed = editor.view.someProp("transformPastedHTML", (handler) =>
+      handler('<p onclick="x">Hi <script>alert(1)</script></p>', editor.view),
+    );
+    expect(transformed).toBe("<p>Hi </p>");
+    const internalWithAttrs =
+      '<p data-pm-slice="1 1 {&quot;type&quot;:&quot;paragraph&quot;}">x</p>';
+    expect(
+      editor.view.someProp("transformPastedHTML", (handler) =>
+        handler(internalWithAttrs, editor.view),
+      ),
+    ).toBe(internalWithAttrs);
+    const internalSlice = '<p data-pm-slice="1 1 []">hello <strong>world</strong></p>';
+    expect(
+      editor.view.someProp("transformPastedHTML", (handler) => handler(internalSlice, editor.view)),
+    ).toBe(internalSlice);
+  });
+
+  it("leaves pasted HTML untouched when pasteClean is false", () => {
+    const editor = createEditor("<p></p>", { pasteClean: false });
+    const raw = '<p onclick="x">Hi <script>alert(1)</script></p>';
+    const transformed = editor.view.someProp("transformPastedHTML", (handler) =>
+      handler(raw, editor.view),
+    );
+    expect(transformed).toBe(raw);
+  });
+
+  it("applies the sanitizer when pasting external HTML into the editor", () => {
+    const editor = createEditor("<p></p>");
+    editor.commands.setTextSelection(1);
+    pasteHTML(
+      editor,
+      '<div><b style="font-weight:normal"><span style="font-weight:700">Hi</span></b> <a href="javascript:alert(1)">bad</a> <a href="https://k-ui.cn">ok</a></div><script>alert(1)</script><img src="data:image/png;base64,AAAA">',
+    );
+    const html = editor.getHTML();
+    expect(html).toContain("<strong>Hi</strong>");
+    expect(html).toContain('href="https://k-ui.cn"');
+    expect(html).not.toContain("javascript:");
+    expect(html).not.toContain("data:image");
+    expect(html).not.toContain("script");
+    expect(editor.getText()).toContain("bad");
+  });
+
+  it("keeps rich pasted content such as tables, code blocks and lists", () => {
+    const editor = createEditor("<p></p>");
+    editor.commands.setTextSelection(1);
+    pasteHTML(
+      editor,
+      '<h2>Title</h2><ul><li><p>Item</p></li></ul><pre><code class="language-js">const a = 1;</code></pre><table><tr><th>H</th></tr><tr><td>D</td></tr></table>',
+    );
+    const html = editor.getHTML();
+    expect(html).toContain("<h2>Title</h2>");
+    expect(html).toContain("<ul>");
+    expect(html).toContain('class="language-js"');
+    expect(html).toContain("<table");
+    expect(html).toContain("<th>");
+  });
+
+  it("keeps internal ProseMirror slices intact when pasting back", () => {
+    const internal = '<p data-pm-slice="1 1 []">hello <strong>world</strong></p>';
+    const target = createEditor("<p></p>");
+    target.commands.setTextSelection(1);
+    pasteHTML(target, internal);
+    // Slice markers survive, so ProseMirror parses it as an inline slice, not as external HTML.
+    expect(target.getHTML()).toContain("<strong>world</strong>");
+    expect(target.getHTML().match(/<p>/g)).toHaveLength(1);
   });
 });

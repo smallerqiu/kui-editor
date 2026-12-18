@@ -21,7 +21,7 @@ describe("KEditor (React)", () => {
   it("renders the grouped toolbar with localized labels", () => {
     const { container } = renderEditor();
     expect(container.querySelector(".k-editor-toolbar")).not.toBeNull();
-    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(8);
+    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(9);
     expect(screen.getByRole("button", { name: "加粗" })).toBeDefined();
     expect(screen.getByRole("button", { name: "表格" })).toBeDefined();
     expect(screen.getByRole("toolbar").getAttribute("aria-label")).toBe("格式工具栏");
@@ -258,7 +258,7 @@ describe("KEditor image upload (React)", () => {
   it("does not show the image item when upload is not configured", () => {
     const { container } = renderEditor({ defaultValue: "<p>hello</p>" });
     expect(screen.queryByRole("button", { name: "图片" })).toBeNull();
-    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(8);
+    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(9);
     expect(container.querySelector("input.k-editor-file-input")).toBeNull();
   });
 
@@ -268,7 +268,7 @@ describe("KEditor image upload (React)", () => {
       upload: async () => "https://cdn.test/a.png",
     });
     expect(screen.getByRole("button", { name: "图片" })).toBeDefined();
-    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(9);
+    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(10);
     const input = container.querySelector("input.k-editor-file-input") as HTMLInputElement;
     expect(input.accept).toBe("image/*");
     expect(input.multiple).toBe(true);
@@ -560,5 +560,151 @@ describe("KEditor code block (React)", () => {
     expect(
       custom.container.querySelector(".ProseMirror .k-editor-token-keyword")?.textContent,
     ).toBe("hello");
+  });
+});
+
+describe("KEditor fullscreen and markdown shortcuts (React)", () => {
+  const typeText = (ref: React.RefObject<KEditorHandle | null>, text: string) => {
+    const view = ref.current?.editor?.view;
+    if (!view) return;
+    act(() => {
+      for (const char of text) {
+        const { from, to } = view.state.selection;
+        const handled = view.someProp("handleTextInput", (handler) =>
+          handler(view, from, to, char, () => view.state.tr.insertText(char, from, to)),
+        );
+        if (!handled) view.dispatch(view.state.tr.insertText(char, from, to));
+      }
+    });
+  };
+
+  const pasteHTML = (root: Element, html: string) => {
+    const target = root.querySelector(".ProseMirror") ?? root;
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", {
+      value: {
+        types: ["text/html"],
+        getData: (type: string) => (type === "text/html" ? html : ""),
+      },
+    });
+    act(() => {
+      target.dispatchEvent(event);
+    });
+  };
+
+  it("toggles fullscreen from the toolbar with icon, label and body lock", () => {
+    const { container, ref } = renderEditor();
+    const root = container.querySelector(".k-editor") as HTMLElement;
+    const enter = screen.getByRole("button", { name: "全屏" });
+    expect(enter.getAttribute("aria-pressed")).toBe("false");
+    expect(root.classList.contains("is-fullscreen")).toBe(false);
+    expect(document.body.classList.contains("k-editor-fullscreen-lock")).toBe(false);
+
+    fireEvent.click(enter);
+
+    expect(root.classList.contains("is-fullscreen")).toBe(true);
+    expect(document.body.classList.contains("k-editor-fullscreen-lock")).toBe(true);
+    const exit = screen.getByRole("button", { name: "退出全屏" });
+    expect(exit.className).toContain("is-active");
+    expect(exit.getAttribute("aria-pressed")).toBe("true");
+    expect(ref.current?.getHTML()).toBe("<p>hello</p>");
+
+    fireEvent.click(exit);
+
+    expect(root.classList.contains("is-fullscreen")).toBe(false);
+    expect(document.body.classList.contains("k-editor-fullscreen-lock")).toBe(false);
+    expect(screen.getByRole("button", { name: "全屏" })).toBeDefined();
+  });
+
+  it("exits fullscreen on Escape and releases the lock on unmount", () => {
+    const { container, unmount } = renderEditor();
+    const root = container.querySelector(".k-editor") as HTMLElement;
+    fireEvent.click(screen.getByRole("button", { name: "全屏" }));
+    expect(root.classList.contains("is-fullscreen")).toBe(true);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(root.classList.contains("is-fullscreen")).toBe(false);
+    expect(document.body.classList.contains("k-editor-fullscreen-lock")).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "全屏" }));
+    expect(document.body.classList.contains("k-editor-fullscreen-lock")).toBe(true);
+    unmount();
+    expect(document.body.classList.contains("k-editor-fullscreen-lock")).toBe(false);
+  });
+
+  it("disables fullscreen with the rest of the toolbar when disabled", () => {
+    renderEditor({ disabled: true });
+    expect(screen.getByRole("button", { name: "全屏" })).toHaveProperty("disabled", true);
+  });
+
+  it("turns typed markdown into formatted content by default", () => {
+    const heading = renderEditor({ defaultValue: "<p></p>" });
+    act(() => {
+      heading.ref.current?.editor?.commands.setTextSelection(1);
+    });
+    typeText(heading.ref, "### Title ");
+    expect(heading.ref.current?.editor?.isActive("heading", { level: 3 })).toBe(true);
+    expect(heading.ref.current?.getHTML()).toContain("Title");
+
+    const inline = renderEditor({ defaultValue: "<p></p>" });
+    act(() => {
+      inline.ref.current?.editor?.commands.setTextSelection(1);
+    });
+    typeText(inline.ref, "**bold** ++under++ [KUI](https://k-ui.cn)");
+    const html = inline.ref.current?.getHTML() ?? "";
+    expect(html).toContain("<strong>bold</strong>");
+    expect(html).toContain("<u>under</u>");
+    expect(html).toContain('href="https://k-ui.cn"');
+    expect(html).toContain(">KUI</a>");
+
+    const content = renderEditor({ defaultValue: "<p></p>" });
+    act(() => {
+      content.ref.current?.editor?.commands.setTextSelection(1);
+    });
+    typeText(content.ref, "![logo](https://k-ui.cn/logo.png)");
+    expect(content.ref.current?.getHTML()).toContain(
+      '<img src="https://k-ui.cn/logo.png" alt="logo">',
+    );
+  });
+
+  it("keeps markdown literal when markdownShortcuts is false", () => {
+    const { ref } = renderEditor({ defaultValue: "<p></p>", markdownShortcuts: false });
+    act(() => {
+      ref.current?.editor?.commands.setTextSelection(1);
+    });
+    typeText(ref, "# **bold** ++u++ [a](https://k-ui.cn)");
+    const html = ref.current?.getHTML() ?? "";
+    expect(html).not.toContain("<h1>");
+    expect(html).not.toContain("<strong>");
+    expect(html).not.toContain("<u>");
+    expect(html).not.toContain("<a ");
+    expect(ref.current?.getText()).toContain("# **bold** ++u++");
+  });
+
+  it("sanitizes external HTML pastes before parsing", () => {
+    const { container, ref } = renderEditor({ defaultValue: "<p></p>" });
+    act(() => {
+      ref.current?.editor?.commands.setTextSelection(1);
+    });
+    pasteHTML(
+      container,
+      '<div><b style="font-weight:normal"><span style="font-weight:700">Hi</span></b> <a href="javascript:alert(1)">bad</a> <a href="https://k-ui.cn">ok</a></div><script>alert(1)</script><img src="data:image/png;base64,AAAA">',
+    );
+    const html = ref.current?.getHTML() ?? "";
+    expect(html).toContain("<strong>Hi</strong>");
+    expect(html).toContain('href="https://k-ui.cn"');
+    expect(html).not.toContain("javascript:");
+    expect(html).not.toContain("data:image");
+    expect(html).not.toContain("script");
+    expect(ref.current?.getText()).toContain("bad");
+  });
+
+  it("bypasses paste cleaning when pasteClean is false", () => {
+    const { ref } = renderEditor({ defaultValue: "<p></p>", pasteClean: false });
+    const raw = '<p onclick="x">Hi</p>';
+    const transformed = ref.current?.editor?.view.someProp("transformPastedHTML", (handler) =>
+      handler(raw, ref.current!.editor!.view),
+    );
+    expect(transformed).toBe(raw);
   });
 });

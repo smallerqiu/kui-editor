@@ -12,6 +12,8 @@ import {
   Link,
   List,
   ListOrdered,
+  Maximize,
+  Minimize,
   Quote,
   Redo,
   RemoveFormatting,
@@ -42,6 +44,8 @@ const iconMap: Record<ToolbarIconName, SVGPathItem[]> = {
   Unlink,
   Image: ImageIcon,
   Table,
+  Maximize,
+  Minimize,
   RemoveFormatting,
 };
 

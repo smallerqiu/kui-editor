@@ -21,10 +21,20 @@ export type ToolbarItemName =
   | "unlink"
   | "image"
   | "table"
+  | "fullscreen"
   | "clearFormat";
 
 export type ToolbarGroupName =
-  "history" | "mark" | "block" | "heading" | "list" | "link" | "insert" | "table" | "clear";
+  | "history"
+  | "mark"
+  | "block"
+  | "heading"
+  | "list"
+  | "link"
+  | "insert"
+  | "table"
+  | "view"
+  | "clear";
 
 export type ToolbarIconName =
   | "Undo"
@@ -45,6 +55,8 @@ export type ToolbarIconName =
   | "Unlink"
   | "Image"
   | "Table"
+  | "Maximize"
+  | "Minimize"
   | "RemoveFormatting";
 
 /** Locale keys that label a toolbar button; panel/footer/placeholder copy is excluded. */
@@ -83,15 +95,29 @@ export interface ToolbarContext {
    * Shells open their hidden file input and upload the picked files through the shared image helper.
    */
   requestImage: () => void;
+  /**
+   * Called by the `fullscreen` item.
+   * Shells toggle their fullscreen flag and sync the root class / body scroll lock via `applyFullscreen`.
+   */
+  toggleFullscreen: () => void;
+}
+
+/** View state that lives in the shell rather than in the ProseMirror document. */
+export interface ToolbarViewContext {
+  fullscreen?: boolean;
 }
 
 export interface ToolbarItemDescriptor {
   name: ToolbarItemName;
   group: ToolbarGroupName;
   icon: ToolbarIconName;
+  /** Icon shown while the item is active (for example `Minimize` instead of `Maximize`). */
+  activeIcon?: ToolbarIconName;
   labelKey: ToolbarLabelKey;
+  /** Label shown while the item is active (for example "Exit fullscreen"). */
+  activeLabelKey?: ToolbarLabelKey;
   run: (editor: Editor, ctx: ToolbarContext) => void;
-  isActive?: (editor: Editor) => boolean;
+  isActive?: (editor: Editor, context?: ToolbarViewContext) => boolean;
   isDisabled?: (editor: Editor) => boolean;
 }
 
@@ -255,6 +281,18 @@ export const toolbarItems: Record<ToolbarItemName, ToolbarItemDescriptor> = {
     isActive: (editor) => editor.isActive("table"),
     isDisabled: (editor) => editor.isActive("table"),
   },
+  fullscreen: {
+    name: "fullscreen",
+    group: "view",
+    icon: "Maximize",
+    activeIcon: "Minimize",
+    labelKey: "fullscreen",
+    activeLabelKey: "exitFullscreen",
+    run: (_editor, ctx) => {
+      ctx.toggleFullscreen();
+    },
+    isActive: (_editor, context) => !!context?.fullscreen,
+  },
   clearFormat: {
     name: "clearFormat",
     group: "clear",
@@ -287,6 +325,7 @@ export const DEFAULT_TOOLBAR: ToolbarItemName[] = [
   "image",
   "table",
   "clearFormat",
+  "fullscreen",
 ];
 
 /**
@@ -324,9 +363,10 @@ export function resolveToolbar(
 export function getToolbarItemState(
   descriptor: ToolbarItemDescriptor,
   editor: Editor,
+  context: ToolbarViewContext = {},
 ): ToolbarItemState {
   return {
-    active: descriptor.isActive ? descriptor.isActive(editor) : false,
+    active: descriptor.isActive ? descriptor.isActive(editor, context) : false,
     disabled: descriptor.isDisabled ? descriptor.isDisabled(editor) : false,
   };
 }

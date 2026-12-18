@@ -10,3 +10,7 @@ export * from "./image";
 export * from "./table";
 export * from "./highlight";
 export * from "./code-highlight";
+export * from "./fullscreen";
+export * from "./paste";
+export * from "./paste-clean";
+export * from "./markdown-shortcuts";
