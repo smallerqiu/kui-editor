@@ -17,9 +17,11 @@ export type ToolbarItemName =
   | "orderedList"
   | "link"
   | "unlink"
+  | "image"
   | "clearFormat";
 
-export type ToolbarGroupName = "history" | "mark" | "heading" | "list" | "link" | "clear";
+export type ToolbarGroupName =
+  "history" | "mark" | "heading" | "list" | "link" | "insert" | "clear";
 
 export type ToolbarIconName =
   | "Undo"
@@ -37,6 +39,7 @@ export type ToolbarIconName =
   | "ListOrdered"
   | "Link"
   | "Unlink"
+  | "Image"
   | "RemoveFormatting";
 
 /** Locale keys that label a toolbar button; panel/footer/placeholder copy is excluded. */
@@ -62,6 +65,11 @@ export interface ToolbarContext {
    * unless the user supplied a custom `requestLink` prop.
    */
   requestLink: (editor: Editor) => void;
+  /**
+   * Called by the `image` item.
+   * Shells open their hidden file input and upload the picked files through the shared image helper.
+   */
+  requestImage: () => void;
 }
 
 export interface ToolbarItemDescriptor {
@@ -204,6 +212,15 @@ export const toolbarItems: Record<ToolbarItemName, ToolbarItemDescriptor> = {
     },
     isDisabled: (editor) => !editor.isActive("link"),
   },
+  image: {
+    name: "image",
+    group: "insert",
+    icon: "Image",
+    labelKey: "image",
+    run: (_editor, ctx) => {
+      ctx.requestImage();
+    },
+  },
   clearFormat: {
     name: "clearFormat",
     group: "clear",
@@ -232,8 +249,19 @@ export const DEFAULT_TOOLBAR: ToolbarItemName[] = [
   "orderedList",
   "link",
   "unlink",
+  "image",
   "clearFormat",
 ];
+
+/**
+ * Toolbar layout used when the `toolbar` prop is not set.
+ * The image button only appears automatically when an upload adapter is configured,
+ * so editors without uploads keep the original layout (and default layout tests).
+ */
+export function getDefaultToolbar(options: { imageUpload?: boolean } = {}): ToolbarItemName[] {
+  if (options.imageUpload) return [...DEFAULT_TOOLBAR];
+  return DEFAULT_TOOLBAR.filter((name) => name !== "image");
+}
 
 /**
  * Turn a toolbar item list into consecutive groups (a separator is drawn between groups).

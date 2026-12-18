@@ -3,8 +3,11 @@ import { EditorContent, useEditor } from "@tiptap/vue-3";
 import type { PropType } from "vue";
 import {
   applyLink,
+  bindImageUploadEvents,
   createEditorExtensions,
+  DEFAULT_IMAGE_ACCEPT,
   getCharacterCount,
+  getDefaultToolbar,
   getLinkDraft,
   getLinkInfo,
   getLinkPanelPosition,
@@ -12,10 +15,14 @@ import {
   resolveLocale,
   resolveToolbar,
   submitLink,
+  uploadImages,
   type Editor,
   type EditorChangePayload,
+  type EditorImageOptions,
+  type EditorImageUploadHandler,
   type EditorLocaleInput,
   type EditorOutputFormat,
+  type EditorUploadError,
   type JSONContent,
   type KEditorHandle,
   type ToolbarItemName,
@@ -46,6 +53,17 @@ export interface KEditorProps {
    * Receives the editor and the href of the link at the current selection ("" when creating one).
    */
   requestLink?: (editor: Editor, currentHref: string) => void;
+  /**
+   * Image upload adapter. Configuring it enables the image toolbar item (in the default
+   * layout), hidden file picking, and paste/drop image uploads.
+   */
+  upload?: EditorImageUploadHandler;
+  /** Accept rule for picking and validating images, same syntax as kui Upload. Defaults to "image/*". */
+  accept?: string;
+  /** Per-file size limit in KB, same unit as kui Upload's `maxSize`. */
+  maxSize?: number;
+  /** Allow handling several images from one pick/paste/drop. Defaults to true. */
+  multiple?: boolean;
 }
 
 export const editorEmits = {
@@ -54,6 +72,7 @@ export const editorEmits = {
   focus: (_event: FocusEvent) => true,
   blur: (_event: FocusEvent) => true,
   ready: (_editor: Editor) => true,
+  uploadError: (_error: EditorUploadError) => true,
 };
 
 interface LinkPanelState {
@@ -103,6 +122,13 @@ export const KEditor = defineComponent({
       type: Function as PropType<(editor: Editor, currentHref: string) => void>,
       default: undefined,
     },
+    upload: {
+      type: Function as PropType<EditorImageUploadHandler>,
+      default: undefined,
+    },
+    accept: { type: String, default: undefined },
+    maxSize: { type: Number, default: undefined },
+    multiple: { type: Boolean, default: true },
   },
   emits: editorEmits,
   setup(props, { emit, expose }) {
@@ -113,6 +139,7 @@ export const KEditor = defineComponent({
 
     const rootRef = ref<HTMLElement | null>(null);
     const panelRef = ref<HTMLElement | null>(null);
+    const fileInputRef = ref<HTMLInputElement | null>(null);
     const linkPanel = ref<LinkPanelState | null>(null);
 
     const emitChange = (editor: Editor) => {
@@ -175,6 +202,34 @@ export const KEditor = defineComponent({
       if (anchor) openLinkPanel(current, anchor);
     };
 
+    const getImageOptions = (): EditorImageOptions | undefined => {
+      if (!props.upload) return undefined;
+      return {
+        upload: props.upload,
+        accept: props.accept,
+        maxSize: props.maxSize,
+        multiple: props.multiple,
+        onError: (error) => emit("uploadError", error),
+      };
+    };
+
+    const requestImage = () => {
+      const input = fileInputRef.value;
+      if (!input) return;
+      input.value = "";
+      input.click();
+    };
+
+    const onFileInputChange = (event: Event) => {
+      const input = event.target as HTMLInputElement;
+      const files = input.files ? Array.from(input.files) : [];
+      input.value = "";
+      const current = editor.value;
+      const options = getImageOptions();
+      if (!current || !options || files.length === 0) return;
+      void uploadImages(current, files, options);
+    };
+
     const updateLinkField = (field: "href" | "text", value: string) => {
       if (linkPanel.value) linkPanel.value[field] = value;
     };
@@ -223,8 +278,19 @@ export const KEditor = defineComponent({
       closeLinkPanel();
     };
 
-    onMounted(() => document.addEventListener("mousedown", onDocumentMousedown));
-    onBeforeUnmount(() => document.removeEventListener("mousedown", onDocumentMousedown));
+    let unbindImageEvents: (() => void) | undefined;
+
+    onMounted(() => {
+      document.addEventListener("mousedown", onDocumentMousedown);
+      const root = rootRef.value;
+      if (root) {
+        unbindImageEvents = bindImageUploadEvents(root, () => editor.value, getImageOptions);
+      }
+    });
+    onBeforeUnmount(() => {
+      document.removeEventListener("mousedown", onDocumentMousedown);
+      unbindImageEvents?.();
+    });
 
     watch(
       () => props.modelValue,
@@ -248,7 +314,11 @@ export const KEditor = defineComponent({
     const groups = computed(() => {
       // Re-evaluate toolbar state on every transaction.
       void tick.value;
-      return resolveToolbar(props.toolbar);
+      const items =
+        props.toolbar === undefined
+          ? getDefaultToolbar({ imageUpload: !!props.upload })
+          : props.toolbar;
+      return resolveToolbar(items);
     });
 
     const characterCount = computed(() => {
@@ -335,13 +405,18 @@ export const KEditor = defineComponent({
                         title={label}
                         aria-label={label}
                         aria-pressed={item.isActive ? state.active : undefined}
-                        disabled={state.disabled || props.disabled}
+                        disabled={
+                          state.disabled ||
+                          props.disabled ||
+                          (item.name === "image" && !props.upload)
+                        }
                         onMousedown={(event: MouseEvent) => event.preventDefault()}
                         onClick={(event: MouseEvent) => {
                           if (!current) return;
                           const button = event.currentTarget as HTMLElement;
                           item.run(current, {
                             requestLink: (target) => requestLink(target, button),
+                            requestImage,
                           });
                         }}
                       >
@@ -352,6 +427,20 @@ export const KEditor = defineComponent({
                 </div>
               ))}
             </div>
+          )}
+          {props.upload && (
+            <input
+              ref={(el: unknown) => {
+                fileInputRef.value = el instanceof HTMLInputElement ? el : null;
+              }}
+              class="k-editor-file-input"
+              type="file"
+              accept={props.accept ?? DEFAULT_IMAGE_ACCEPT}
+              multiple={props.multiple}
+              aria-hidden="true"
+              tabindex={-1}
+              onChange={onFileInputChange}
+            />
           )}
           {panel && current && (
             <div

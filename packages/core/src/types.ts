@@ -32,6 +32,7 @@ export interface EditorLocale {
   linkApply: string;
   linkRemove: string;
   linkCancel: string;
+  image: string;
   clearFormat: string;
   placeholder: string;
   characters: string;

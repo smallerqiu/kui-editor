@@ -262,3 +262,133 @@ describe("KEditor link panel (Vue)", () => {
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
   });
 });
+
+describe("KEditor image upload (Vue)", () => {
+  const makeFile = (name = "a.png", type = "image/png", size = 16) =>
+    new File([new Uint8Array(size)], name, { type });
+
+  const flush = async () => {
+    await nextTick();
+    await nextTick();
+  };
+
+  it("shows the image item only when upload is configured", async () => {
+    const plain = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
+    await flush();
+    expect(plain.find('button[aria-label="图片"]').exists()).toBe(false);
+    expect(plain.findAll(".k-editor-toolbar-group")).toHaveLength(6);
+    expect(plain.find("input.k-editor-file-input").exists()).toBe(false);
+
+    const withUpload = mountEditor({
+      modelValue: undefined,
+      defaultValue: "<p>hello</p>",
+      upload: async () => "https://cdn.test/a.png",
+    });
+    await flush();
+    expect(withUpload.find('button[aria-label="图片"]').exists()).toBe(true);
+    expect(withUpload.findAll(".k-editor-toolbar-group")).toHaveLength(7);
+    const input = withUpload.find("input.k-editor-file-input");
+    expect(input.exists()).toBe(true);
+    expect(input.attributes("accept")).toBe("image/*");
+    expect(input.attributes("multiple")).toBeDefined();
+  });
+
+  it("passes accept and multiple through to the file input", async () => {
+    const wrapper = mountEditor({
+      modelValue: undefined,
+      defaultValue: "<p>hello</p>",
+      upload: async () => "https://cdn.test/a.png",
+      accept: ".png,.webp",
+      maxSize: 10,
+      multiple: false,
+    });
+    await flush();
+    const input = wrapper.find("input.k-editor-file-input");
+    expect(input.attributes("accept")).toBe(".png,.webp");
+    expect(input.attributes("multiple")).toBeUndefined();
+  });
+
+  it("opens the file picker from the image button and inserts the uploaded image", async () => {
+    const upload = vi.fn(async (_file: File, _context?: { signal: AbortSignal }) => {
+      return "https://cdn.test/shot.png";
+    });
+    const wrapper = mountEditor({
+      modelValue: undefined,
+      defaultValue: "<p>hello</p>",
+      upload,
+    });
+    await flush();
+    const handle = wrapper.vm as unknown as KEditorHandle;
+    handle.editor!.commands.setTextSelection(6);
+    await nextTick();
+
+    const clickSpy = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+    await wrapper.find('button[aria-label="图片"]').trigger("click");
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    clickSpy.mockRestore();
+
+    const input = wrapper.find("input.k-editor-file-input");
+    const files = [makeFile("shot.png")];
+    Object.defineProperty(input.element, "files", { configurable: true, value: files });
+    await input.trigger("change");
+
+    await vi.waitFor(() => expect(handle.getHTML()).toContain('src="https://cdn.test/shot.png"'));
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(upload.mock.calls[0]?.[0]).toBe(files[0]);
+    expect(upload.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("emits uploadError for rejected files and keeps the document unchanged", async () => {
+    const upload = vi.fn(async () => "https://cdn.test/nope.png");
+    const wrapper = mountEditor({
+      modelValue: undefined,
+      defaultValue: "<p>hello</p>",
+      upload,
+    });
+    await flush();
+    const input = wrapper.find("input.k-editor-file-input");
+    Object.defineProperty(input.element, "files", {
+      configurable: true,
+      value: [makeFile("note.txt", "text/plain")],
+    });
+    await input.trigger("change");
+
+    await vi.waitFor(() => expect(wrapper.emitted("uploadError")).toHaveLength(1));
+    const error = wrapper.emitted("uploadError")?.[0]?.[0] as { reason: string; file: File };
+    expect(error.reason).toBe("accept");
+    expect(error.file.name).toBe("note.txt");
+    expect(upload).not.toHaveBeenCalled();
+    expect((wrapper.vm as unknown as KEditorHandle).getHTML()).toBe("<p>hello</p>");
+  });
+
+  it("uploads images pasted into the editor", async () => {
+    const upload = vi.fn(async () => "https://cdn.test/pasted.png");
+    const wrapper = mountEditor({
+      modelValue: undefined,
+      defaultValue: "<p>hello</p>",
+      upload,
+    });
+    await flush();
+    const handle = wrapper.vm as unknown as KEditorHandle;
+    handle.editor!.commands.setTextSelection(6);
+    await nextTick();
+
+    const editable = wrapper.find(".ProseMirror").element;
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { files: [makeFile("clip.png")] } });
+    editable.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(handle.getHTML()).toContain('src="https://cdn.test/pasted.png"'));
+    expect(upload).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables an explicitly requested image item when upload is missing", async () => {
+    const wrapper = mountEditor({
+      modelValue: undefined,
+      defaultValue: "<p>hello</p>",
+      toolbar: ["bold", "image"],
+    });
+    await flush();
+    expect(wrapper.find('button[aria-label="图片"]').attributes("disabled")).toBeDefined();
+  });
+});

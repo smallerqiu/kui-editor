@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode, createRef } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -246,5 +246,131 @@ describe("KEditor React 19 regressions", () => {
     const html = renderToString(<KEditor immediatelyRender={false} defaultValue="<p>ssr</p>" />);
     expect(html).toContain("k-editor");
     expect(html).not.toContain("ProseMirror");
+  });
+});
+
+describe("KEditor image upload (React)", () => {
+  const makeFile = (name = "a.png", type = "image/png", size = 16) =>
+    new File([new Uint8Array(size)], name, { type });
+
+  it("does not show the image item when upload is not configured", () => {
+    const { container } = renderEditor({ defaultValue: "<p>hello</p>" });
+    expect(screen.queryByRole("button", { name: "图片" })).toBeNull();
+    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(6);
+    expect(container.querySelector("input.k-editor-file-input")).toBeNull();
+  });
+
+  it("shows the image item and a hidden file input when upload is configured", () => {
+    const { container } = renderEditor({
+      defaultValue: "<p>hello</p>",
+      upload: async () => "https://cdn.test/a.png",
+    });
+    expect(screen.getByRole("button", { name: "图片" })).toBeDefined();
+    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(7);
+    const input = container.querySelector("input.k-editor-file-input") as HTMLInputElement;
+    expect(input.accept).toBe("image/*");
+    expect(input.multiple).toBe(true);
+  });
+
+  it("passes accept and multiple through to the file input", () => {
+    const { container } = renderEditor({
+      defaultValue: "<p>hello</p>",
+      upload: async () => "https://cdn.test/a.png",
+      accept: ".png,.webp",
+      maxSize: 10,
+      multiple: false,
+    });
+    const input = container.querySelector("input.k-editor-file-input") as HTMLInputElement;
+    expect(input.accept).toBe(".png,.webp");
+    expect(input.multiple).toBe(false);
+  });
+
+  it("opens the file picker from the image button and inserts the uploaded image", async () => {
+    const upload = vi.fn(async (_file: File, _context?: { signal: AbortSignal }) => {
+      return "https://cdn.test/shot.png";
+    });
+    const { ref, container } = renderEditor({
+      defaultValue: "<p>hello</p>",
+      upload,
+    });
+    act(() => {
+      ref.current?.editor?.commands.setTextSelection(6);
+    });
+
+    const clickSpy = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "图片" }));
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    clickSpy.mockRestore();
+
+    const input = container.querySelector("input.k-editor-file-input") as HTMLInputElement;
+    const files = [makeFile("shot.png")];
+    Object.defineProperty(input, "files", { configurable: true, value: files });
+    fireEvent.change(input);
+
+    await waitFor(() =>
+      expect(ref.current?.getHTML()).toContain('src="https://cdn.test/shot.png"'),
+    );
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(upload.mock.calls[0]?.[0]).toBe(files[0]);
+    expect(upload.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("reports rejected files through onUploadError and keeps the document unchanged", async () => {
+    const onUploadError = vi.fn();
+    const upload = vi.fn(async () => "https://cdn.test/nope.png");
+    const { ref, container } = renderEditor({
+      defaultValue: "<p>hello</p>",
+      upload,
+      onUploadError,
+    });
+    const input = container.querySelector("input.k-editor-file-input") as HTMLInputElement;
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [makeFile("note.txt", "text/plain")],
+    });
+    fireEvent.change(input);
+
+    await waitFor(() => expect(onUploadError).toHaveBeenCalledTimes(1));
+    expect(onUploadError.mock.calls[0]?.[0]).toMatchObject({ reason: "accept" });
+    expect(upload).not.toHaveBeenCalled();
+    expect(ref.current?.getHTML()).toBe("<p>hello</p>");
+  });
+
+  it("uploads images pasted or dropped onto the editor", async () => {
+    const upload = vi.fn(async (file: File) => `https://cdn.test/${file.name}`);
+    const { ref, container } = renderEditor({
+      defaultValue: "<p>hello</p>",
+      upload,
+    });
+    act(() => {
+      ref.current?.editor?.commands.setTextSelection(6);
+    });
+    const editable = container.querySelector(".ProseMirror")!;
+
+    const pasteEvent = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(pasteEvent, "clipboardData", {
+      value: { files: [makeFile("clip.png")] },
+    });
+    editable.dispatchEvent(pasteEvent);
+    expect(pasteEvent.defaultPrevented).toBe(true);
+    await waitFor(() =>
+      expect(ref.current?.getHTML()).toContain('src="https://cdn.test/clip.png"'),
+    );
+
+    const dropEvent = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(dropEvent, "dataTransfer", {
+      value: { files: [makeFile("drop.png")], types: ["Files"], dropEffect: "none" },
+    });
+    editable.dispatchEvent(dropEvent);
+    expect(dropEvent.defaultPrevented).toBe(true);
+    await waitFor(() =>
+      expect(ref.current?.getHTML()).toContain('src="https://cdn.test/drop.png"'),
+    );
+    expect(upload).toHaveBeenCalledTimes(2);
+  });
+
+  it("disables an explicitly requested image item when upload is missing", () => {
+    renderEditor({ defaultValue: "<p>hello</p>", toolbar: ["bold", "image"] });
+    expect(screen.getByRole("button", { name: "图片" })).toHaveProperty("disabled", true);
   });
 });

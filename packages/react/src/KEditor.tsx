@@ -6,14 +6,18 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import {
   applyLink,
+  bindImageUploadEvents,
   createEditorExtensions,
+  DEFAULT_IMAGE_ACCEPT,
   getCharacterCount,
+  getDefaultToolbar,
   getLinkDraft,
   getLinkInfo,
   getLinkPanelPosition,
@@ -21,10 +25,13 @@ import {
   resolveLocale,
   resolveToolbar,
   submitLink,
+  uploadImages,
   type Editor,
   type EditorChangePayload,
+  type EditorImageUploadHandler,
   type EditorLocaleInput,
   type EditorOutputFormat,
+  type EditorUploadError,
   type JSONContent,
   type KEditorHandle,
   type ToolbarContext,
@@ -58,6 +65,19 @@ export interface KEditorProps {
    * Receives the editor and the href of the link at the current selection ("" when creating one).
    */
   requestLink?: (editor: Editor, currentHref: string) => void;
+  /**
+   * Image upload adapter. Configuring it enables the image toolbar item (in the default
+   * layout), hidden file picking, and paste/drop image uploads.
+   */
+  upload?: EditorImageUploadHandler;
+  /** Accept rule for picking and validating images, same syntax as kui Upload. Defaults to "image/*". */
+  accept?: string;
+  /** Per-file size limit in KB, same unit as kui Upload's `maxSize`. */
+  maxSize?: number;
+  /** Allow handling several images from one pick/paste/drop. Defaults to true. */
+  multiple?: boolean;
+  /** Called for each rejected or failed image file; other files in the same batch still upload. */
+  onUploadError?: (error: EditorUploadError) => void;
   onChange?: (value: string | JSONContent, payload: EditorChangePayload) => void;
   onFocus?: (event: FocusEvent) => void;
   onBlur?: (event: FocusEvent) => void;
@@ -98,6 +118,9 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     showCount = false,
     autofocus = false,
     immediatelyRender,
+    upload,
+    accept,
+    multiple = true,
     className,
     style,
   } = props;
@@ -111,6 +134,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
 
   const rootRef = useRef<HTMLDivElement>(null);
   const panelElRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [linkPanel, setLinkPanel] = useState<LinkPanelState | null>(null);
   const linkPanelRef = useRef<LinkPanelState | null>(null);
   linkPanelRef.current = linkPanel;
@@ -174,6 +198,27 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     editor.setEditable(editable);
   }, [editor, editable]);
 
+  // Intercept image paste/drop on the editor root (capture phase, before ProseMirror).
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !editor) return;
+    return bindImageUploadEvents(
+      root,
+      () => editor,
+      () => {
+        const p = latest.current;
+        if (!p.upload) return undefined;
+        return {
+          upload: p.upload,
+          accept: p.accept,
+          maxSize: p.maxSize,
+          multiple: p.multiple,
+          onError: (error) => latest.current.onUploadError?.(error),
+        };
+      },
+    );
+  }, [editor]);
+
   useEffect(() => {
     if (!editor) return;
     const p = latest.current;
@@ -226,12 +271,35 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     [openLinkPanel],
   );
 
+  const requestImage = useCallback(() => {
+    const input = fileInputRef.current;
+    if (!input) return;
+    input.value = "";
+    input.click();
+  }, []);
+
   const toolbarContextFor = useCallback(
     (anchor: HTMLElement): ToolbarContext => ({
       requestLink: (current) => requestLink(current, anchor),
+      requestImage,
     }),
-    [requestLink],
+    [requestLink, requestImage],
   );
+
+  const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.target;
+    const files = input.files ? Array.from(input.files) : [];
+    input.value = "";
+    const p = latest.current;
+    if (!editor || !p.upload || files.length === 0) return;
+    void uploadImages(editor, files, {
+      upload: p.upload,
+      accept: p.accept,
+      maxSize: p.maxSize,
+      multiple: p.multiple,
+      onError: (error) => latest.current.onUploadError?.(error),
+    });
+  };
 
   // Focus and select the URL input whenever the panel transitions from closed to open.
   useEffect(() => {
@@ -335,7 +403,9 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     [editor, emitChange],
   );
 
-  const groups = resolveToolbar(toolbar);
+  const groups = resolveToolbar(
+    toolbar === undefined ? getDefaultToolbar({ imageUpload: !!upload }) : toolbar,
+  );
   const count = editor ? getCharacterCount(editor) : 0;
   const limitReached = !!maxLength && count >= maxLength;
   const showFooter = showCount || !!maxLength;
@@ -371,7 +441,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
                     title={label}
                     aria-label={label}
                     aria-pressed={item.isActive ? state.active : undefined}
-                    disabled={state.disabled || disabled}
+                    disabled={state.disabled || disabled || (item.name === "image" && !upload)}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={(event) => item.run(editor, toolbarContextFor(event.currentTarget))}
                   >
@@ -382,6 +452,18 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
             </div>
           ))}
         </div>
+      )}
+      {upload && (
+        <input
+          ref={fileInputRef}
+          className="k-editor-file-input"
+          type="file"
+          accept={accept ?? DEFAULT_IMAGE_ACCEPT}
+          multiple={multiple}
+          aria-hidden="true"
+          tabIndex={-1}
+          onChange={handleFileInputChange}
+        />
       )}
       {linkPanel && (
         <div

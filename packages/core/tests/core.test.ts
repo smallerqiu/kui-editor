@@ -1,20 +1,27 @@
 import { Editor } from "@tiptap/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_IMAGE_ACCEPT,
   DEFAULT_TOOLBAR,
   applyLink,
+  bindImageUploadEvents,
   createEditorExtensions,
   getCharacterCount,
+  getDefaultToolbar,
+  getImageFilesFromDataTransfer,
+  getImageUploadError,
   getLinkDraft,
   getLinkInfo,
   getLinkPanelPosition,
   getToolbarItemState,
+  matchesImageAccept,
   normalizeHref,
   resolveLocale,
   resolveToolbar,
   serializeContent,
   submitLink,
   toolbarItems,
+  uploadImages,
   type KEditorHandle,
 } from "../src";
 
@@ -46,6 +53,7 @@ describe("resolveToolbar", () => {
       "heading",
       "list",
       "link",
+      "insert",
       "clear",
     ]);
     expect(groups.flatMap((group) => group.items.map((item) => item.name))).toEqual(
@@ -57,6 +65,12 @@ describe("resolveToolbar", () => {
     expect(resolveToolbar(false)).toEqual([]);
   });
 
+  it("only offers the image item in the default layout when upload is configured", () => {
+    expect(getDefaultToolbar()).not.toContain("image");
+    expect(getDefaultToolbar({ imageUpload: true })).toContain("image");
+    expect(getDefaultToolbar({ imageUpload: true })).toEqual(DEFAULT_TOOLBAR);
+  });
+
   it("keeps caller order and merges adjacent items of the same group", () => {
     const groups = resolveToolbar(["bold", "undo", "italic"]);
     expect(groups.map((group) => group.name)).toEqual(["mark", "history", "mark"]);
@@ -65,7 +79,7 @@ describe("resolveToolbar", () => {
 });
 
 describe("toolbar commands", () => {
-  const ctx = { requestLink: () => {} };
+  const ctx = { requestLink: () => {}, requestImage: () => {} };
 
   it("toggles marks through the shared descriptors", () => {
     const editor = createEditor();
@@ -101,6 +115,13 @@ describe("toolbar commands", () => {
     expect(editor.getHTML()).toContain("<p>hello</p>");
     expect(editor.getHTML()).not.toContain("<strong>");
     expect(editor.getHTML()).not.toContain("<h1>");
+  });
+
+  it("routes the image item to requestImage", () => {
+    const requestImage = vi.fn();
+    const editor = createEditor("<p>hello</p>");
+    toolbarItems.image.run(editor, { requestLink: () => {}, requestImage });
+    expect(requestImage).toHaveBeenCalledTimes(1);
   });
 
   it("applies and removes links with the shared applyLink helper", () => {
@@ -148,6 +169,8 @@ describe("locale", () => {
     expect(resolveLocale("en-US").bold).toBe("Bold");
     expect(resolveLocale({ bold: "加粗！" }).bold).toBe("加粗！");
     expect(resolveLocale({ bold: "加粗！" }).italic).toBe("斜体");
+    expect(resolveLocale().image).toBe("图片");
+    expect(resolveLocale("en-US").image).toBe("Image");
   });
 });
 
@@ -322,5 +345,207 @@ describe("getLinkPanelPosition", () => {
     expect(getLinkPanelPosition(root, nearRight, 288)).toEqual({ top: 38, left: 112 });
     const offLeft = fakeRect({ left: 0, top: 26, width: 28, height: 28, bottom: 54 });
     expect(getLinkPanelPosition(root, offLeft, 288)).toEqual({ top: 38, left: 0 });
+  });
+});
+
+describe("image helpers", () => {
+  const makeFile = (name = "a.png", size = 1024, type = "image/png") =>
+    new File([new Uint8Array(size)], name, { type });
+
+  it("matches accept rules and enforces maxSize in KB like kui Upload", () => {
+    expect(DEFAULT_IMAGE_ACCEPT).toBe("image/*");
+    expect(matchesImageAccept(makeFile())).toBe(true);
+    expect(matchesImageAccept(makeFile("a.jpg", 1, "image/jpeg"), "image/png, .webp")).toBe(false);
+    expect(matchesImageAccept(makeFile("a.WEBP", 1, ""), ".webp")).toBe(true);
+    expect(matchesImageAccept(makeFile("a.jpg", 1, "image/jpeg"), "image/png, .jpg")).toBe(true);
+    expect(matchesImageAccept(makeFile("a.jpg", 1, "image/jpeg"), "image/*")).toBe(true);
+    expect(matchesImageAccept(makeFile("a.txt", 1, "text/plain"), "")).toBe(true);
+
+    expect(getImageUploadError(makeFile("a.txt", 10, "text/plain"))).toBe("accept");
+    expect(getImageUploadError(makeFile("a.png", 2048), { maxSize: 1 })).toBe("maxSize");
+    expect(getImageUploadError(makeFile("a.png", 1024), { maxSize: 1 })).toBeNull();
+    expect(getImageUploadError(makeFile(), { accept: "image/*", maxSize: 10 })).toBeNull();
+  });
+
+  it("uploads and inserts an image at the cursor from a string result", async () => {
+    const editor = createEditor("<p>hello</p>");
+    editor.commands.setTextSelection(6);
+    const onError = vi.fn();
+    const summary = await uploadImages(editor, [makeFile()], {
+      upload: async () => "https://cdn.test/a.png",
+      onError,
+    });
+
+    expect(summary).toEqual({ inserted: 1, errors: [] });
+    expect(onError).not.toHaveBeenCalled();
+    expect(editor.getHTML()).toBe('<p>hello</p><img src="https://cdn.test/a.png"><p></p>');
+  });
+
+  it("supports object results with alt and title", async () => {
+    const editor = createEditor("<p>hello</p>");
+    editor.commands.setTextSelection(6);
+    const summary = await uploadImages(editor, [makeFile("cat.png")], {
+      upload: async () => ({ src: "https://cdn.test/cat.png", alt: "cat", title: "Cat" }),
+    });
+    expect(summary.inserted).toBe(1);
+    expect(editor.getHTML()).toBe(
+      '<p>hello</p><img src="https://cdn.test/cat.png" alt="cat" title="Cat"><p></p>',
+    );
+  });
+
+  it("passes the file and an AbortSignal, and keeps upload order", async () => {
+    const editor = createEditor("<p>hello</p>");
+    editor.commands.setTextSelection(6);
+    const files = [makeFile("a.png"), makeFile("b.png")];
+    const upload = vi.fn(async (file: File, _context?: { signal: AbortSignal }) => {
+      return `https://cdn.test/${file.name}`;
+    });
+
+    const summary = await uploadImages(editor, files, { upload });
+    expect(summary).toEqual({ inserted: 2, errors: [] });
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(upload.mock.calls[0]?.[0]).toBe(files[0]);
+    expect(upload.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+    const html = editor.getHTML();
+    expect(html.indexOf("a.png")).toBeGreaterThan(-1);
+    expect(html.indexOf("a.png")).toBeLessThan(html.indexOf("b.png"));
+  });
+
+  it("only keeps the first file when multiple is false", async () => {
+    const editor = createEditor("<p>hello</p>");
+    const upload = vi.fn(async (file: File) => `https://cdn.test/${file.name}`);
+    const summary = await uploadImages(editor, [makeFile("a.png"), makeFile("b.png")], {
+      upload,
+      multiple: false,
+    });
+    expect(summary.inserted).toBe(1);
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(editor.getHTML()).toContain("a.png");
+    expect(editor.getHTML()).not.toContain("b.png");
+  });
+
+  it("reports rejected and failed files while still inserting the valid ones", async () => {
+    const editor = createEditor("<p>hello</p>");
+    editor.commands.setTextSelection(6);
+    const onError = vi.fn();
+    const upload = vi.fn(async (file: File) => {
+      if (file.name === "boom.png") throw new Error("network");
+      if (file.name === "empty.png") return "   ";
+      return "https://cdn.test/ok.png";
+    });
+    const summary = await uploadImages(
+      editor,
+      [
+        makeFile("note.txt", 16, "text/plain"),
+        makeFile("big.png", 4096),
+        makeFile("boom.png"),
+        makeFile("empty.png"),
+        makeFile("ok.png"),
+      ],
+      { upload, onError, accept: "image/*", maxSize: 1 },
+    );
+
+    expect(summary.inserted).toBe(1);
+    expect(summary.errors.map((item) => `${item.file.name}:${item.reason}`)).toEqual([
+      "note.txt:accept",
+      "big.png:maxSize",
+      "boom.png:failed",
+      "empty.png:failed",
+    ]);
+    expect(onError).toHaveBeenCalledTimes(4);
+    expect((summary.errors[2].error as Error).message).toBe("network");
+    expect(upload).toHaveBeenCalledTimes(3);
+    expect(editor.getHTML()).toContain("https://cdn.test/ok.png");
+  });
+
+  it("does not insert anything when every file fails", async () => {
+    const editor = createEditor("<p>hello</p>");
+    const summary = await uploadImages(editor, [makeFile("boom.png")], {
+      upload: async () => {
+        throw new Error("offline");
+      },
+    });
+    expect(summary.inserted).toBe(0);
+    expect(summary.errors).toHaveLength(1);
+    expect(editor.getHTML()).toBe("<p>hello</p>");
+  });
+
+  it("filters image files out of a DataTransfer", () => {
+    const files = [
+      makeFile(),
+      makeFile("doc.txt", 4, "text/plain"),
+      new File(["x"], "photo.webp", { type: "" }),
+      new File(["x"], "noext", { type: "application/octet-stream" }),
+    ];
+    expect(getImageFilesFromDataTransfer({ files }).map((file) => file.name)).toEqual([
+      "a.png",
+      "photo.webp",
+    ]);
+    expect(getImageFilesFromDataTransfer(null)).toEqual([]);
+  });
+
+  it("intercepts image paste in capture phase and ignores non-image paste", async () => {
+    const editor = createEditor("<p>hello</p>");
+    editor.commands.setTextSelection(6);
+    const root = document.createElement("div");
+    const host = document.createElement("div");
+    root.appendChild(host);
+    document.body.appendChild(root);
+
+    const upload = vi.fn(async () => "https://cdn.test/pasted.png");
+    const unbind = bindImageUploadEvents(
+      root,
+      () => editor,
+      () => ({ upload }),
+    );
+
+    let reachedHost = 0;
+    host.addEventListener("paste", () => {
+      reachedHost += 1;
+    });
+
+    const textPaste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(textPaste, "clipboardData", {
+      value: { files: [makeFile("note.txt", 4, "text/plain")] },
+    });
+    host.dispatchEvent(textPaste);
+    expect(textPaste.defaultPrevented).toBe(false);
+    expect(reachedHost).toBe(1);
+
+    const imagePaste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(imagePaste, "clipboardData", {
+      value: { files: [makeFile("shot.png")] },
+    });
+    host.dispatchEvent(imagePaste);
+    expect(imagePaste.defaultPrevented).toBe(true);
+    expect(reachedHost).toBe(1);
+    await vi.waitFor(() => expect(editor.getHTML()).toContain("https://cdn.test/pasted.png"));
+    expect(upload).toHaveBeenCalledTimes(1);
+
+    unbind();
+    const afterUnbind = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(afterUnbind, "clipboardData", {
+      value: { files: [makeFile("late.png")] },
+    });
+    host.dispatchEvent(afterUnbind);
+    expect(afterUnbind.defaultPrevented).toBe(false);
+    root.remove();
+  });
+
+  it("does not intercept paste at all when upload is not configured", () => {
+    const editor = createEditor("<p>hello</p>");
+    const root = document.createElement("div");
+    const host = document.createElement("div");
+    root.appendChild(host);
+    const unbind = bindImageUploadEvents(
+      root,
+      () => editor,
+      () => undefined,
+    );
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { files: [makeFile()] } });
+    host.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    unbind();
   });
 });

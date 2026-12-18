@@ -6,6 +6,7 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  Image as ImageIcon,
   Italic,
   Link,
   List,
@@ -36,6 +37,7 @@ const iconMap: Record<ToolbarIconName, SVGPathItem[]> = {
   ListOrdered,
   Link,
   Unlink,
+  Image: ImageIcon,
   RemoveFormatting,
 };
 
