@@ -130,9 +130,11 @@ describe("resolveToolbar", () => {
     expect(groups.map((group) => group.name)).toEqual([
       "history",
       "mark",
-      "block",
+      "color",
       "heading",
       "list",
+      "align",
+      "block",
       "link",
       "insert",
       "table",
@@ -439,6 +441,16 @@ describe("getLinkPanelPosition", () => {
     expect(getLinkPanelPosition(root, nearRight, 288)).toEqual({ top: 38, left: 112 });
     const offLeft = fakeRect({ left: 0, top: 26, width: 28, height: 28, bottom: 54 });
     expect(getLinkPanelPosition(root, offLeft, 288)).toEqual({ top: 38, left: 0 });
+  });
+
+  it("opens below the whole toolbar when the trigger sits in a wrapped first row", () => {
+    const toolbar = fakeRect({ left: 10, top: 20, width: 300, height: 76, bottom: 96 });
+    const anchor = {
+      ...fakeRect({ left: 50, top: 26, width: 28, height: 28, bottom: 54 }),
+      closest: (selector: string) =>
+        selector === ".k-editor-toolbar" ? toolbar : null,
+    } as unknown as Pick<HTMLElement, "getBoundingClientRect">;
+    expect(getLinkPanelPosition(root, anchor, 258)).toEqual({ top: 80, left: 40 });
   });
 });
 

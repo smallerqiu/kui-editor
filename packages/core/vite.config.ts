@@ -13,7 +13,7 @@ export default defineConfig({
       cssFileName: "style",
     },
     rollupOptions: {
-      external: [/^@tiptap\//],
+      external: [/^@tiptap\//, /^yjs(\/|$)/, /^y-protocols(\/|$)/],
     },
   },
 });

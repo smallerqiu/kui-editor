@@ -1,21 +1,29 @@
 .k-editor {
-  --k-editor-border-color: var(--kui-color-border, #d9d9d9);
+  --k-editor-border-color: var(--kui-color-border, #e9e9e9);
   --k-editor-text-color: var(--kui-color-text, rgba(0, 0, 0, 0.88));
   --k-editor-muted-color: var(--kui-color-text-description, rgba(0, 0, 0, 0.65));
   --k-editor-placeholder-color: var(--kui-color-text-placeholder, rgba(0, 0, 0, 0.35));
   --k-editor-icon-color: var(--kui-color-icon, rgba(0, 0, 0, 0.65));
   --k-editor-surface: var(--kui-color-bg-container, #fff);
+  --k-editor-elevated: var(--kui-color-bg-elevated, #fff);
   --k-editor-primary: var(--kui-color-primary, #54a9ff);
+  --k-editor-primary-soft: rgba(84, 169, 255, 0.16);
+  --k-editor-primary-soft: color-mix(in srgb, var(--k-editor-primary) 16%, transparent);
+  --k-editor-danger: var(--kui-color-danger, #fc725a);
+  --k-editor-on-primary: var(--kui-color-text-on-solid, #fff);
   --k-editor-hover-bg: var(--kui-color-bg-component-hover, rgba(0, 0, 0, 0.04));
   --k-editor-active-bg: var(--kui-color-bg-component-active, rgba(0, 0, 0, 0.08));
   --k-editor-code-bg: var(--kui-color-bg-component, rgba(0, 0, 0, 0.04));
   --k-editor-disabled-bg: var(--kui-color-bg-component-disabled, rgba(0, 0, 0, 0.04));
+  --k-editor-panel-shadow: var(--kui-pop-shadow, 0 4px 12px rgba(0, 0, 0, 0.12));
   --k-editor-radius: var(--kui-border-radius, 6px);
+  --k-editor-radius-sm: 4px;
   --k-editor-content-min-height: 120px;
   --k-editor-fullscreen-z-index: 2000;
+  --k-editor-switch-bg: #fff;
   --k-editor-token-comment: var(--kui-color-text-placeholder, #6e7781);
-  --k-editor-token-keyword: var(--kui-color-danger, #cf222e);
-  --k-editor-token-string: var(--kui-color-success, #0a7f3f);
+  --k-editor-token-keyword: #cf222e;
+  --k-editor-token-string: #1a7f37;
   --k-editor-token-number: #0550ae;
   --k-editor-token-function: #8250df;
   --k-editor-token-property: #0550ae;
@@ -54,8 +62,78 @@
 
   &:focus-within:not(.is-disabled) {
     border-color: var(--k-editor-primary);
-    box-shadow: 0 0 0 2px var(--kui-color-primary-2, rgba(84, 169, 255, 0.2));
+    box-shadow: 0 0 0 2px var(--k-editor-primary-soft);
   }
+}
+
+/* Dark tokens: inherited from kui's [theme-mode="dark"] or forced with the `theme="dark"` prop. */
+[theme-mode="dark"] .k-editor:not(.is-light),
+.k-editor[theme-mode="dark"]:not(.is-light),
+.k-editor.is-dark {
+  --k-editor-border-color: var(--kui-color-border, #333);
+  --k-editor-text-color: #f5f5f5;
+  --k-editor-muted-color: #bfbfbf;
+  --k-editor-placeholder-color: #8c8c8c;
+  --k-editor-icon-color: #b9b9b9c4;
+  --k-editor-surface: var(--kui-color-bg-container, #1f1f1f);
+  --k-editor-elevated: #262626;
+  --k-editor-hover-bg: rgba(255, 255, 255, 0.08);
+  --k-editor-active-bg: rgba(255, 255, 255, 0.14);
+  --k-editor-code-bg: #262626;
+  --k-editor-disabled-bg: #1f1f1f;
+  --k-editor-panel-shadow: var(--kui-pop-shadow, 0 4px 16px rgba(0, 0, 0, 0.45));
+  --k-editor-switch-bg: #141414;
+  --k-editor-token-comment: #8b949e;
+  --k-editor-token-keyword: #ff7b72;
+  --k-editor-token-string: #7ee787;
+  --k-editor-token-number: #79c0ff;
+  --k-editor-token-function: #d2a8ff;
+  --k-editor-token-property: #79c0ff;
+  --k-editor-token-tag: #7ee787;
+  --k-editor-token-attr: #79c0ff;
+  --k-editor-token-operator: #ffa657;
+  --k-editor-token-variable: #ffa657;
+  --k-editor-token-builtin: #79c0ff;
+  --k-editor-token-meta: #8b949e;
+  /* Keep built-in kui components (Button / Input / ColorPickerPanel) in the same forced theme. */
+  color-scheme: dark;
+  --kui-color-text: #f5f5f5;
+  --kui-color-text-description: #bfbfbf;
+  --kui-color-text-placeholder: #8c8c8c;
+  --kui-color-text-disabled: #595959;
+  --kui-color-bg: #141414;
+  --kui-color-bg-layout: #1f1f1f;
+  --kui-color-bg-container: #1f1f1f;
+  --kui-color-bg-pop: #262626;
+  --kui-color-bg-elevated: #262626;
+  --kui-color-bg-component: #262626;
+  --kui-color-bg-component-hover: #303030;
+  --kui-color-bg-component-active: #383838;
+  --kui-color-border: #333;
+  --kui-color-pop-border: #313131;
+  --kui-pop-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
+/* Forced light: mirror kui's light tokens so built-in kui components ignore a dark host. */
+.k-editor.is-light {
+  color-scheme: light;
+  --kui-color-text: #262626;
+  --kui-color-text-title: #141414;
+  --kui-color-text-description: #8c8c8c;
+  --kui-color-text-placeholder: #8c8c8c;
+  --kui-color-text-disabled: #8c8c8c;
+  --kui-color-bg: #fff;
+  --kui-color-bg-layout: #f5f5f5;
+  --kui-color-bg-container: #fff;
+  --kui-color-bg-pop: #fff;
+  --kui-color-bg-elevated: #fff;
+  --kui-color-bg-component: #f5f5f5;
+  --kui-color-bg-component-hover: #eee;
+  --kui-color-bg-component-active: #e7e7e7;
+  --kui-color-bg-component-disabled: #f5f5f5;
+  --kui-color-border: #e9e9e9;
+  --kui-color-pop-border: #e7e7e7;
+  --kui-pop-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
 }
 
 .k-editor.is-disabled {
@@ -162,39 +240,14 @@ body.k-editor-fullscreen-lock {
   user-select: none;
 }
 
-.k-editor-table-action {
+.k-editor-table-action.k-btn {
   height: 24px;
   padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--k-editor-icon-color);
-  font: inherit;
   font-size: var(--kui-font-size-sm, 12px);
-  line-height: 1.5;
-  cursor: pointer;
-  transition:
-    background-color 0.15s ease-in-out,
-    color 0.15s ease-in-out;
+}
 
-  &:hover:not(:disabled) {
-    background: var(--k-editor-hover-bg);
-    color: var(--k-editor-text-color);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--k-editor-primary);
-    outline-offset: -2px;
-  }
-
-  &:disabled {
-    opacity: 0.35;
-    cursor: not-allowed;
-  }
-
-  &.is-danger:hover:not(:disabled) {
-    color: var(--kui-color-danger, #ff4d4f);
-  }
+.k-editor-table-action.is-danger {
+  color: var(--k-editor-danger);
 }
 
 .k-editor-code-bar {
@@ -214,28 +267,18 @@ body.k-editor-fullscreen-lock {
   line-height: 1.5;
 }
 
-.k-editor-code-language {
-  height: 24px;
-  min-width: 112px;
-  padding: 0 6px;
-  border: 1px solid var(--k-editor-border-color);
-  border-radius: 4px;
-  outline: none;
-  background: var(--k-editor-surface);
-  color: var(--k-editor-text-color);
-  font: inherit;
-  font-size: var(--kui-font-size-sm, 12px);
-  line-height: 1.5;
-  cursor: pointer;
-
-  &:focus-visible {
-    border-color: var(--k-editor-primary);
-    box-shadow: 0 0 0 2px var(--kui-color-primary-2, rgba(84, 169, 255, 0.2));
-  }
+.k-select.k-editor-code-language {
+  width: 116px;
+  min-width: 0;
 }
 
-.k-editor-file-input {
-  display: none;
+.k-editor-file-upload {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .k-editor-link-panel {
@@ -251,7 +294,7 @@ body.k-editor-fullscreen-lock {
   border: 1px solid var(--k-editor-border-color);
   border-radius: var(--k-editor-radius);
   background: var(--k-editor-surface);
-  box-shadow: var(--kui-box-shadow-secondary, 0 4px 12px rgba(0, 0, 0, 0.12));
+  box-shadow: var(--k-editor-panel-shadow);
   color: var(--k-editor-text-color);
   font-size: var(--kui-font-size, 14px);
   line-height: 1.5;
@@ -289,7 +332,7 @@ body.k-editor-fullscreen-lock {
 
   &:focus {
     border-color: var(--k-editor-primary);
-    box-shadow: 0 0 0 2px var(--kui-color-primary-2, rgba(84, 169, 255, 0.2));
+    box-shadow: 0 0 0 2px var(--k-editor-primary-soft);
   }
 }
 
@@ -299,47 +342,12 @@ body.k-editor-fullscreen-lock {
   gap: 6px;
 }
 
-.k-editor-link-action {
+.k-editor-link-action.k-btn {
   height: 26px;
   padding: 0 10px;
-  border: 1px solid var(--k-editor-border-color);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--k-editor-text-color);
-  font: inherit;
   font-size: var(--kui-font-size-sm, 12px);
-  cursor: pointer;
-  transition:
-    border-color 0.15s ease-in-out,
-    color 0.15s ease-in-out,
-    background-color 0.15s ease-in-out;
-
-  &:hover {
-    border-color: var(--k-editor-primary);
-    color: var(--k-editor-primary);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--k-editor-primary);
-    outline-offset: -2px;
-  }
-
-  &.is-primary {
-    border-color: var(--k-editor-primary);
-    background: var(--k-editor-primary);
-    color: var(--kui-color-white, #fff);
-
-    &:hover {
-      color: var(--kui-color-white, #fff);
-      opacity: 0.85;
-    }
-  }
-
-  &.is-danger:hover {
-    border-color: var(--kui-color-danger, #ff4d4f);
-    color: var(--kui-color-danger, #ff4d4f);
-  }
 }
+
 
 .k-editor-content {
   flex: 1 1 auto;
@@ -535,7 +543,7 @@ body.k-editor-fullscreen-lock {
     position: absolute;
     z-index: 2;
     inset: 0;
-    background: var(--kui-color-primary-2, rgba(84, 169, 255, 0.2));
+    background: var(--k-editor-primary-soft);
     content: "";
     pointer-events: none;
   }
@@ -566,5 +574,475 @@ body.k-editor-fullscreen-lock {
 }
 
 .k-editor-count.is-limit {
-  color: var(--kui-color-danger, #ff4d4f);
+  color: var(--k-editor-danger);
+}
+
+/* ---------------------------------------------------------------------------
+ * Custom toolbar items, active bar buttons, color palette, image settings, AI panel
+ * ------------------------------------------------------------------------- */
+
+.k-editor.is-readonly .k-editor-image-bar,
+.k-editor.is-readonly .k-editor-color-panel,
+.k-editor.is-readonly .k-editor-ai-panel {
+  display: none;
+}
+
+.k-editor-toolbar-item.has-label {
+  width: auto;
+  padding: 0 8px;
+  gap: 4px;
+}
+
+.k-editor-toolbar-label {
+  font-size: var(--kui-font-size-sm, 12px);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.k-editor-code-copy.is-copied {
+  color: var(--k-editor-primary);
+}
+
+.k-editor-color-panel {
+  position: absolute;
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 256px;
+  max-width: calc(100% - 8px);
+  padding: 10px;
+  border: 1px solid var(--kui-color-pop-border, var(--k-editor-border-color));
+  border-radius: var(--k-editor-radius);
+  background: var(--kui-color-bg-pop, var(--k-editor-elevated));
+  box-shadow: var(--k-editor-panel-shadow);
+  color: var(--k-editor-text-color);
+}
+
+/* The kui ColorPickerPanel already draws its own popup card (body bg/border/shadow/padding
+   and the bottom placement gap). Neutralize that chrome so title, picker and footer read as
+   one popup card owned by `.k-editor-color-panel`. */
+.k-editor-color-panel .k-color-picker-dropdown.k-color-picker-panel {
+  width: 100%;
+}
+
+.k-editor-color-panel
+  .k-color-picker-dropdown.k-color-picker-panel
+  .k-color-picker-body {
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.k-editor-color-title {
+  color: var(--k-editor-muted-color);
+  font-size: var(--kui-font-size-sm, 12px);
+  line-height: 1.4;
+}
+
+.k-editor-color-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.k-editor-image-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--k-editor-border-color);
+  background: var(--k-editor-code-bg);
+  color: var(--k-editor-muted-color);
+  font-size: var(--kui-font-size-sm, 12px);
+  user-select: none;
+}
+
+.k-editor-image-field {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.k-editor-image-range {
+  display: inline-flex;
+  align-items: center;
+  width: 96px;
+}
+
+.k-editor-image-range .k-slider {
+  width: 100%;
+}
+
+.k-slider.k-editor-image-range {
+  width: 96px;
+}
+
+.k-editor-image-range .k-slider-bar {
+  height: 24px;
+}
+
+.k-editor-image-range .k-slider-rail {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.k-editor-image-value {
+  min-width: 34px;
+  color: var(--k-editor-text-color);
+  font-variant-numeric: tabular-nums;
+}
+
+.k-editor-image-input {
+  width: 112px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--k-editor-border-color);
+  border-radius: 4px;
+  outline: none;
+  background: var(--k-editor-surface);
+  color: var(--k-editor-text-color);
+  font: inherit;
+  font-size: var(--kui-font-size-sm, 12px);
+
+  &::placeholder {
+    color: var(--k-editor-placeholder-color);
+  }
+
+  &:focus {
+    border-color: var(--k-editor-primary);
+    box-shadow: 0 0 0 2px var(--k-editor-primary-soft);
+  }
+}
+
+.k-editor-ai-panel {
+  width: 320px;
+}
+
+.k-editor-ai-textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 6px 8px;
+  border: 1px solid var(--k-editor-border-color);
+  border-radius: 4px;
+  outline: none;
+  background: var(--k-editor-surface);
+  color: var(--k-editor-text-color);
+  font: inherit;
+  font-size: var(--kui-font-size-sm, 12px);
+  line-height: 1.5;
+  resize: vertical;
+
+  &::placeholder {
+    color: var(--k-editor-placeholder-color);
+  }
+
+  &:focus {
+    border-color: var(--k-editor-primary);
+    box-shadow: 0 0 0 2px var(--k-editor-primary-soft);
+  }
+
+  &:disabled {
+    opacity: 0.6;
+  }
+}
+
+.k-editor-ai-status {
+  color: var(--k-editor-muted-color);
+  font-size: var(--kui-font-size-sm, 12px);
+  line-height: 1.5;
+
+  &.is-error {
+    color: var(--k-editor-danger);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Editor content: task lists, images with alignment/caption, table resizing
+ * ------------------------------------------------------------------------- */
+
+.k-editor-content .ProseMirror {
+  ul[data-type="taskList"] {
+    margin: 0.4em 0;
+    padding-left: 0.2em;
+    list-style: none;
+
+    li {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      margin: 0.15em 0;
+
+      > label {
+        display: inline-flex;
+        flex: 0 0 auto;
+        align-items: center;
+        margin-top: 0.25em;
+        user-select: none;
+
+        input {
+          width: 14px;
+          height: 14px;
+          margin: 0;
+          accent-color: var(--k-editor-primary);
+          cursor: pointer;
+        }
+      }
+
+      > div {
+        flex: 1 1 auto;
+        min-width: 0;
+
+        > p {
+          margin: 0;
+        }
+      }
+
+      &[data-checked="true"] > div {
+        color: var(--k-editor-muted-color);
+        text-decoration: line-through;
+      }
+    }
+  }
+
+  figure.k-editor-image {
+    margin: 0.6em 0;
+    max-width: 100%;
+
+    img {
+      display: inline-block;
+      vertical-align: top;
+    }
+
+    &[data-align="center"] {
+      text-align: center;
+    }
+
+    &[data-align="right"] {
+      text-align: right;
+    }
+
+    figcaption {
+      margin-top: 4px;
+      color: var(--k-editor-muted-color);
+      font-size: var(--kui-font-size-sm, 12px);
+      line-height: 1.5;
+      text-align: center;
+    }
+  }
+
+  .tableWrapper {
+    overflow-x: auto;
+  }
+
+  .column-resize-handle {
+    position: absolute;
+    top: 0;
+    right: -2px;
+    bottom: -2px;
+    z-index: 3;
+    width: 4px;
+    background: var(--k-editor-primary);
+    pointer-events: none;
+  }
+
+  &.resize-cursor {
+    cursor: col-resize;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Upload placeholder cards (ProseMirror widget, never part of the document)
+ * ------------------------------------------------------------------------- */
+
+.k-editor-upload-placeholder {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--k-editor-border-color);
+  border-radius: var(--k-editor-radius);
+  background: var(--k-editor-code-bg);
+  color: var(--k-editor-text-color);
+  font-size: var(--kui-font-size-sm, 12px);
+  user-select: none;
+}
+
+.k-editor-upload-info {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.k-editor-upload-name {
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.k-editor-upload-status {
+  color: var(--k-editor-muted-color);
+}
+
+.k-editor-upload-placeholder[data-upload-state="failed"] {
+  border-color: var(--k-editor-danger);
+
+  .k-editor-upload-status {
+    color: var(--k-editor-danger);
+  }
+}
+
+.k-editor-upload-placeholder .k-editor-upload-progress.k-progress {
+  flex-shrink: 0;
+  margin: 0;
+  line-height: 0;
+
+  .k-progress-inner {
+    width: 100%;
+    margin-right: 0;
+    background: var(--k-editor-active-bg);
+  }
+
+  .k-progress-bg {
+    height: 4px;
+  }
+
+  &.is-indeterminate .k-progress-bg {
+    animation: k-editor-upload-indeterminate 1.2s ease-in-out infinite;
+  }
+}
+
+.k-editor-upload-actions {
+  display: flex;
+  gap: 6px;
+
+  &:empty {
+    display: none;
+  }
+}
+
+.k-btn.k-editor-upload-action {
+  height: 22px;
+  padding: 0 8px;
+  font-size: var(--kui-font-size-sm, 12px);
+}
+
+@keyframes k-editor-upload-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * @mentions
+ * ------------------------------------------------------------------------- */
+
+.k-editor-mention {
+  padding: 0 4px;
+  border-radius: var(--k-editor-radius-sm);
+  background: var(--k-editor-primary-soft);
+  color: var(--k-editor-primary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* The suggestion popup is mounted on document.body, outside the editor root. */
+.k-editor-mention-popup {
+  z-index: 2100;
+  box-sizing: border-box;
+  min-width: 180px;
+  max-width: 280px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--kui-color-border, #e9e9e9);
+  border-radius: var(--kui-border-radius, 6px);
+  background: var(--kui-color-bg-elevated, #fff);
+  box-shadow: var(--kui-pop-shadow, 0 4px 12px rgba(0, 0, 0, 0.12));
+  color: var(--kui-color-text, rgba(0, 0, 0, 0.88));
+  font-family: var(--kui-font-family, inherit);
+  font-size: var(--kui-font-size, 14px);
+  line-height: var(--kui-line-height, 1.571);
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+}
+
+[theme-mode="dark"] .k-editor-mention-popup,
+.k-editor-mention-popup.is-dark {
+  border-color: var(--kui-color-border, #333);
+  background: #262626;
+  box-shadow: var(--kui-pop-shadow, 0 4px 16px rgba(0, 0, 0, 0.45));
+  color: #f5f5f5;
+}
+
+[theme-mode="light"] .k-editor-mention-popup,
+.k-editor-mention-popup.is-light {
+  border-color: var(--kui-color-border, #e9e9e9);
+  background: var(--kui-color-bg-elevated, #fff);
+  box-shadow: var(--kui-pop-shadow, 0 4px 12px rgba(0, 0, 0, 0.12));
+  color: var(--kui-color-text, rgba(0, 0, 0, 0.88));
+}
+
+.k-editor-mention-popup .k-btn.k-editor-mention-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 2px;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--k-editor-radius-sm, 4px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+  white-space: normal;
+
+  &:hover,
+  &:focus-visible {
+    background: rgba(84, 169, 255, 0.1);
+    color: inherit;
+  }
+
+  &.is-active {
+    background: rgba(84, 169, 255, 0.16);
+  }
+}
+
+.k-editor-mention-label {
+  font-weight: 500;
+}
+
+.k-editor-mention-description {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--kui-color-text-description, rgba(0, 0, 0, 0.65));
+  font-size: var(--kui-font-size-sm, 12px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[theme-mode="dark"] .k-editor-mention-popup .k-editor-mention-description,
+.k-editor-mention-popup.is-dark .k-editor-mention-description {
+  color: #bfbfbf;
 }

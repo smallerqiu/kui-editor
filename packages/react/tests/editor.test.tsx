@@ -4,6 +4,19 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { KEditor, type KEditorHandle } from "../src";
 
+// kui Upload creates preview object URLs for image files while picking; jsdom's Blob is not
+// compatible with the runtime's URL.createObjectURL, so stub it for the upload tests.
+Object.defineProperty(URL, "createObjectURL", {
+  configurable: true,
+  writable: true,
+  value: () => "blob:kui-editor-preview",
+});
+Object.defineProperty(URL, "revokeObjectURL", {
+  configurable: true,
+  writable: true,
+  value: () => {},
+});
+
 const cleanups: Array<() => void> = [];
 
 const renderEditor = (props: Record<string, unknown> = {}) => {
@@ -21,7 +34,7 @@ describe("KEditor (React)", () => {
   it("renders the grouped toolbar with localized labels", () => {
     const { container } = renderEditor();
     expect(container.querySelector(".k-editor-toolbar")).not.toBeNull();
-    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(9);
+    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(12);
     expect(screen.getByRole("button", { name: "加粗" })).toBeDefined();
     expect(screen.getByRole("button", { name: "表格" })).toBeDefined();
     expect(screen.getByRole("toolbar").getAttribute("aria-label")).toBe("格式工具栏");
@@ -258,8 +271,8 @@ describe("KEditor image upload (React)", () => {
   it("does not show the image item when upload is not configured", () => {
     const { container } = renderEditor({ defaultValue: "<p>hello</p>" });
     expect(screen.queryByRole("button", { name: "图片" })).toBeNull();
-    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(9);
-    expect(container.querySelector("input.k-editor-file-input")).toBeNull();
+    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(12);
+    expect(container.querySelector(".k-editor-file-upload")).toBeNull();
   });
 
   it("shows the image item and a hidden file input when upload is configured", () => {
@@ -268,8 +281,8 @@ describe("KEditor image upload (React)", () => {
       upload: async () => "https://cdn.test/a.png",
     });
     expect(screen.getByRole("button", { name: "图片" })).toBeDefined();
-    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(10);
-    const input = container.querySelector("input.k-editor-file-input") as HTMLInputElement;
+    expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(12);
+    const input = container.querySelector(".k-editor-file-upload input.k-upload-file") as HTMLInputElement;
     expect(input.accept).toBe("image/*");
     expect(input.multiple).toBe(true);
   });
@@ -282,7 +295,7 @@ describe("KEditor image upload (React)", () => {
       maxSize: 10,
       multiple: false,
     });
-    const input = container.querySelector("input.k-editor-file-input") as HTMLInputElement;
+    const input = container.querySelector(".k-editor-file-upload input.k-upload-file") as HTMLInputElement;
     expect(input.accept).toBe(".png,.webp");
     expect(input.multiple).toBe(false);
   });
@@ -304,7 +317,7 @@ describe("KEditor image upload (React)", () => {
     expect(clickSpy).toHaveBeenCalledTimes(1);
     clickSpy.mockRestore();
 
-    const input = container.querySelector("input.k-editor-file-input") as HTMLInputElement;
+    const input = container.querySelector(".k-editor-file-upload input.k-upload-file") as HTMLInputElement;
     const files = [makeFile("shot.png")];
     Object.defineProperty(input, "files", { configurable: true, value: files });
     fireEvent.change(input);
@@ -325,7 +338,7 @@ describe("KEditor image upload (React)", () => {
       upload,
       onUploadError,
     });
-    const input = container.querySelector("input.k-editor-file-input") as HTMLInputElement;
+    const input = container.querySelector(".k-editor-file-upload input.k-upload-file") as HTMLInputElement;
     Object.defineProperty(input, "files", {
       configurable: true,
       value: [makeFile("note.txt", "text/plain")],
@@ -406,10 +419,15 @@ describe("KEditor table (React)", () => {
 
     const bar = screen.getByRole("toolbar", { name: "表格操作" });
     expect(Array.from(bar.querySelectorAll("button")).map((button) => button.textContent)).toEqual([
+      "上方插入行",
       "下方插入行",
+      "左侧插入列",
       "右侧插入列",
       "删除行",
       "删除列",
+      "合并单元格",
+      "拆分单元格",
+      "切换表头行",
       "删除表格",
     ]);
     expect(screen.getByRole("button", { name: "表格" })).toHaveProperty("disabled", true);
@@ -489,9 +507,13 @@ describe("KEditor code block (React)", () => {
 
     const bar = screen.getByRole("toolbar", { name: "代码块设置" });
     expect(bar.querySelector(".k-editor-code-label")?.textContent).toBe("语言");
-    const select = screen.getByRole("combobox", { name: "语言" }) as HTMLSelectElement;
-    expect(select.value).toBe("javascript");
-    expect(Array.from(select.options).map((option) => option.textContent)).toEqual([
+    const select = screen.getByRole("combobox", { name: "语言" });
+    expect(select.className).toContain("k-select");
+    expect(select.querySelector(".k-select-label")?.textContent).toBe("JavaScript");
+
+    fireEvent.click(select);
+    const items = Array.from(document.querySelectorAll(".k-select-dropdown .k-select-item"));
+    expect(items.map((item) => item.textContent?.trim())).toEqual([
       "Plain text",
       "JavaScript",
       "TypeScript",
@@ -502,13 +524,15 @@ describe("KEditor code block (React)", () => {
       "Python",
     ]);
 
-    fireEvent.change(select, { target: { value: "python" } });
+    const python = items.find((item) => item.textContent?.trim() === "Python");
+    expect(python).toBeDefined();
+    fireEvent.click(python!);
     expect(ref.current?.getHTML()).toContain(
       '<pre><code class="language-python">const answer = 42;</code></pre>',
     );
     expect(container.querySelector(".ProseMirror .k-editor-token-keyword")).toBeNull();
     expect(container.querySelector(".ProseMirror .k-editor-token-number")?.textContent).toBe("42");
-    expect(select.value).toBe("python");
+    expect(select.querySelector(".k-select-label")?.textContent).toBe("Python");
     expect(onChange.mock.calls.at(-1)?.[0]).toContain('class="language-python"');
   });
 
@@ -546,9 +570,11 @@ describe("KEditor code block (React)", () => {
       defaultValue: '<pre><code class="language-rust">fn main() {}</code></pre>',
     });
     selectText(rust.ref, "fn main() {}");
-    const select = screen.getByRole("combobox", { name: "语言" }) as HTMLSelectElement;
-    expect(select.value).toBe("rust");
-    expect(select.options[select.options.length - 1].textContent).toBe("rust");
+    const select = screen.getByRole("combobox", { name: "语言" });
+    expect(select.querySelector(".k-select-label")?.textContent).toBe("rust");
+    fireEvent.click(select);
+    const items = Array.from(document.querySelectorAll(".k-select-dropdown .k-select-item"));
+    expect(items.at(-1)?.textContent?.trim()).toBe("rust");
 
     const custom = renderEditor({
       defaultValue: '<pre><code class="language-javascript">hello</code></pre>',

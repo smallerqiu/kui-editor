@@ -123,7 +123,7 @@ export function normalizeLanguage(language?: string | null): string {
   return LANGUAGE_ALIASES[raw] ?? raw;
 }
 
-/** Options for the language `<select>`; appends the current value when it is not built in. */
+/** Options for the code language kui `Select`; appends the current value when it is not built in. */
 export function getCodeLanguageOptions(current?: string | null): CodeLanguageOption[] {
   const raw = (current ?? "").trim();
   const value = normalizeLanguage(raw);

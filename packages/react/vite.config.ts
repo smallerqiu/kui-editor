@@ -15,7 +15,7 @@ export default defineConfig({
       cssFileName: "style",
     },
     rollupOptions: {
-      external: ["react", "react-dom", "react/jsx-runtime", "@kui-editor/core", /^@tiptap\//],
+      external: ["react-kui", "react", "react-dom", "react-dom/client", "react/jsx-runtime", "@kui-editor/core", /^@tiptap\//],
     },
   },
 });

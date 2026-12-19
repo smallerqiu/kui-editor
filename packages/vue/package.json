@@ -27,16 +27,24 @@
   },
   "dependencies": {
     "@kui-editor/core": "workspace:^",
-    "@tiptap/core": "^3.35.2",
-    "@tiptap/pm": "^3.35.2",
     "@tiptap/vue-3": "^3.35.2",
     "kui-icons": "^5.0.0"
   },
   "peerDependencies": {
+    "@tiptap/core": "^3.35.2",
+    "@tiptap/pm": "^3.35.2",
+    "kui-vue": "^6.5.0",
     "vue": "^3.5.0"
   },
   "devDependencies": {
+    "@tiptap/core": "^3.35.2",
+    "@tiptap/pm": "^3.35.2",
     "@vue/test-utils": "^2.6.0",
+    "kui-vue": "^6.5.0",
     "vue": "^3.5.48"
-  }
+  },
+  "sideEffects": [
+    "*.css",
+    "*.less"
+  ]
 }

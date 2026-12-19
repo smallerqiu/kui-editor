@@ -15,7 +15,7 @@ export default defineConfig({
       cssFileName: "style",
     },
     rollupOptions: {
-      external: ["vue", "@kui-editor/core", /^@tiptap\//],
+      external: ["kui-vue", "vue", "@kui-editor/core", /^@tiptap\//],
     },
   },
 });

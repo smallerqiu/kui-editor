@@ -116,3 +116,47 @@ export function setCodeBlockLanguage(editor: Editor, language?: string | null): 
   editor.view.dispatch(tr);
   return true;
 }
+
+/** Plain text of the code block containing the selection, or null when outside a code block. */
+export function getCodeBlockText(editor: Editor): string | null {
+  return findCodeBlock(editor)?.node.textContent ?? null;
+}
+
+/**
+ * Copy text to the system clipboard. Uses the async Clipboard API when available and
+ * falls back to a hidden textarea + `execCommand("copy")` (older browsers / non-secure origins).
+ * Resolves false when neither path is available or the copy was rejected.
+ */
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to the legacy path.
+  }
+  try {
+    if (typeof document === "undefined" || !document.body) return false;
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.top = "-9999px";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = typeof document.execCommand === "function" ? document.execCommand("copy") : false;
+    textarea.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Copy the plain text of the code block containing the selection. Resolves true on success. */
+export async function copyCodeBlock(editor: Editor): Promise<boolean> {
+  const text = getCodeBlockText(editor);
+  if (text === null) return false;
+  return copyTextToClipboard(text);
+}

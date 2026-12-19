@@ -198,20 +198,36 @@ export function submitLink(editor: Editor, draft: LinkDraft): LinkSubmitResult {
 }
 
 /**
- * Anchor the link panel right below the toolbar button, clamped to the editor box.
- * Keeps positioning math out of both shells so the panel lands identically in Vue and React.
+ * Anchor a floating panel right below the trigger button, clamped to the editor box.
+ * When `panelHeight` is given the panel flips above the button if it would overflow the
+ * viewport bottom (and there is room above), so panels near the bottom of the screen stay
+ * usable. Keeps positioning math out of both shells so panels land identically in Vue/React.
  */
 export function getLinkPanelPosition(
   root: Pick<HTMLElement, "getBoundingClientRect">,
   anchor: Pick<HTMLElement, "getBoundingClientRect">,
   panelWidth = 288,
+  panelHeight = 0,
 ): LinkPanelPosition {
   const rootRect = root.getBoundingClientRect();
   const anchorRect = anchor.getBoundingClientRect();
   const maxLeft = Math.max(0, rootRect.width - panelWidth);
   const left = Math.min(Math.max(0, anchorRect.left - rootRect.left), maxLeft);
-  return {
-    top: anchorRect.bottom - rootRect.top + 4,
-    left,
-  };
+  // The trigger lives in the toolbar; when the toolbar wraps onto several rows the panel
+  // still opens below the whole toolbar instead of covering the next row of buttons.
+  const closest = (anchor as Partial<HTMLElement>).closest;
+  const toolbar =
+    typeof closest === "function" ? closest.call(anchor, ".k-editor-toolbar") : null;
+  const anchorBottom = toolbar
+    ? Math.max(anchorRect.bottom, toolbar.getBoundingClientRect().bottom)
+    : anchorRect.bottom;
+  let top = anchorBottom - rootRect.top + 4;
+  if (panelHeight > 0 && typeof window !== "undefined") {
+    const belowBottom = anchorBottom + 4 + panelHeight;
+    const aboveTop = anchorRect.top - 4 - panelHeight;
+    if (belowBottom > window.innerHeight && aboveTop >= 0) {
+      top = anchorRect.top - rootRect.top - 4 - panelHeight;
+    }
+  }
+  return { top: Math.max(0, top), left };
 }

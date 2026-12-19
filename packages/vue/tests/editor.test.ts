@@ -3,6 +3,19 @@ import { nextTick } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { KEditor, type KEditorHandle } from "../src";
 
+// kui Upload creates preview object URLs for image files while picking; jsdom's Blob is not
+// compatible with the runtime's URL.createObjectURL, so stub it for the upload tests.
+Object.defineProperty(URL, "createObjectURL", {
+  configurable: true,
+  writable: true,
+  value: () => "blob:kui-editor-preview",
+});
+Object.defineProperty(URL, "revokeObjectURL", {
+  configurable: true,
+  writable: true,
+  value: () => {},
+});
+
 const wrappers: ReturnType<typeof mount>[] = [];
 
 const mountEditor = (props: Record<string, unknown> = {}) => {
@@ -28,7 +41,7 @@ describe("KEditor (Vue)", () => {
     await nextTick();
     await nextTick();
     expect(wrapper.find(".k-editor-toolbar").exists()).toBe(true);
-    expect(wrapper.findAll(".k-editor-toolbar-group")).toHaveLength(9);
+    expect(wrapper.findAll(".k-editor-toolbar-group")).toHaveLength(12);
     expect(wrapper.find('button[aria-label="表格"]').exists()).toBe(true);
     expect(wrapper.find('button[aria-label="加粗"]').exists()).toBe(true);
     expect(wrapper.find('[role="toolbar"]').attributes("aria-label")).toBe("格式工具栏");
@@ -277,8 +290,8 @@ describe("KEditor image upload (Vue)", () => {
     const plain = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
     await flush();
     expect(plain.find('button[aria-label="图片"]').exists()).toBe(false);
-    expect(plain.findAll(".k-editor-toolbar-group")).toHaveLength(9);
-    expect(plain.find("input.k-editor-file-input").exists()).toBe(false);
+    expect(plain.findAll(".k-editor-toolbar-group")).toHaveLength(12);
+    expect(plain.find(".k-editor-file-upload").exists()).toBe(false);
 
     const withUpload = mountEditor({
       modelValue: undefined,
@@ -287,8 +300,8 @@ describe("KEditor image upload (Vue)", () => {
     });
     await flush();
     expect(withUpload.find('button[aria-label="图片"]').exists()).toBe(true);
-    expect(withUpload.findAll(".k-editor-toolbar-group")).toHaveLength(10);
-    const input = withUpload.find("input.k-editor-file-input");
+    expect(withUpload.findAll(".k-editor-toolbar-group")).toHaveLength(12);
+    const input = withUpload.find(".k-editor-file-upload input.k-upload-file");
     expect(input.exists()).toBe(true);
     expect(input.attributes("accept")).toBe("image/*");
     expect(input.attributes("multiple")).toBeDefined();
@@ -304,7 +317,7 @@ describe("KEditor image upload (Vue)", () => {
       multiple: false,
     });
     await flush();
-    const input = wrapper.find("input.k-editor-file-input");
+    const input = wrapper.find(".k-editor-file-upload input.k-upload-file");
     expect(input.attributes("accept")).toBe(".png,.webp");
     expect(input.attributes("multiple")).toBeUndefined();
   });
@@ -328,7 +341,7 @@ describe("KEditor image upload (Vue)", () => {
     expect(clickSpy).toHaveBeenCalledTimes(1);
     clickSpy.mockRestore();
 
-    const input = wrapper.find("input.k-editor-file-input");
+    const input = wrapper.find(".k-editor-file-upload input.k-upload-file");
     const files = [makeFile("shot.png")];
     Object.defineProperty(input.element, "files", { configurable: true, value: files });
     await input.trigger("change");
@@ -347,7 +360,7 @@ describe("KEditor image upload (Vue)", () => {
       upload,
     });
     await flush();
-    const input = wrapper.find("input.k-editor-file-input");
+    const input = wrapper.find(".k-editor-file-upload input.k-upload-file");
     Object.defineProperty(input.element, "files", {
       configurable: true,
       value: [makeFile("note.txt", "text/plain")],
@@ -432,10 +445,15 @@ describe("KEditor table (Vue)", () => {
     expect(bar.attributes("role")).toBe("toolbar");
     expect(bar.attributes("aria-label")).toBe("表格操作");
     expect(bar.findAll("button").map((button) => button.text())).toEqual([
+      "上方插入行",
       "下方插入行",
+      "左侧插入列",
       "右侧插入列",
       "删除行",
       "删除列",
+      "合并单元格",
+      "拆分单元格",
+      "切换表头行",
       "删除表格",
     ]);
     expect(wrapper.find('button[aria-label="表格"]').attributes("disabled")).toBeDefined();
@@ -535,11 +553,17 @@ describe("KEditor code block (Vue)", () => {
     expect(bar.attributes("aria-label")).toBe("代码块设置");
     expect(bar.find(".k-editor-code-label").text()).toBe("语言");
 
-    const select = wrapper.find("select.k-editor-code-language");
+    const select = wrapper.find(".k-editor-code-language");
     expect(select.exists()).toBe(true);
+    expect(select.classes()).toContain("k-select");
     expect(select.attributes("aria-label")).toBe("语言");
-    expect((select.element as HTMLSelectElement).value).toBe("javascript");
-    expect(select.findAll("option").map((option) => option.text())).toEqual([
+    expect(select.find(".k-select-label").text()).toBe("JavaScript");
+
+    await select.trigger("click");
+    await nextTick();
+    await nextTick();
+    const items = Array.from(document.querySelectorAll(".k-select-dropdown .k-select-item"));
+    expect(items.map((item) => item.textContent?.trim())).toEqual([
       "Plain text",
       "JavaScript",
       "TypeScript",
@@ -550,14 +574,17 @@ describe("KEditor code block (Vue)", () => {
       "Python",
     ]);
 
-    await select.setValue("python");
+    const python = items.find((item) => item.textContent?.trim() === "Python");
+    expect(python).toBeDefined();
+    (python as HTMLElement).click();
+    await nextTick();
     await nextTick();
     expect(handle.getHTML()).toContain(
       '<pre><code class="language-python">const answer = 42;</code></pre>',
     );
     expect(wrapper.find(".ProseMirror .k-editor-token-keyword").exists()).toBe(false);
     expect(wrapper.find(".ProseMirror .k-editor-token-number").text()).toBe("42");
-    expect((select.element as HTMLSelectElement).value).toBe("python");
+    expect(wrapper.find(".k-editor-code-language .k-select-label").text()).toBe("Python");
     expect(wrapper.emitted("update:modelValue")?.at(-1)?.[0]).toContain('class="language-python"');
   });
 
@@ -600,9 +627,13 @@ describe("KEditor code block (Vue)", () => {
     });
     const rustHandle = await ready(rust);
     await selectText(rustHandle, "fn main() {}");
-    const select = rust.find("select.k-editor-code-language");
-    expect((select.element as HTMLSelectElement).value).toBe("rust");
-    expect(select.findAll("option").at(-1)?.text()).toBe("rust");
+    const select = rust.find(".k-editor-code-language");
+    expect(select.find(".k-select-label").text()).toBe("rust");
+    await select.trigger("click");
+    await nextTick();
+    await nextTick();
+    const items = Array.from(document.querySelectorAll(".k-select-dropdown .k-select-item"));
+    expect(items.at(-1)?.textContent?.trim()).toBe("rust");
 
     const custom = mountEditor({
       modelValue: undefined,

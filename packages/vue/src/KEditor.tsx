@@ -1,42 +1,85 @@
-import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { EditorContent, useEditor } from "@tiptap/vue-3";
+import {
+  computed,
+  defineComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
+import { Editor as VueTipTapEditor, EditorContent, useEditor } from "@tiptap/vue-3";
+import type { Extensions } from "@tiptap/core";
 import type { PropType } from "vue";
 import {
+  Button,
+  ColorPickerPanel,
+  Input,
+  Select,
+  Slider,
+  TextArea,
+  Tooltip,
+  Upload,
+} from "kui-vue";
+import { renderMentionPopup, renderUploadPlaceholder } from "./ui-renderers";
+import {
+  applyColor,
   applyFullscreen,
   applyLink,
+  applyAIResult,
+  BACKGROUND_COLOR_PALETTE,
   bindImageUploadEvents,
+  copyCodeBlock,
+  createAIRequest,
   createEditorExtensions,
   DEFAULT_IMAGE_ACCEPT,
+  EDITOR_SCHEMA_VERSION,
   getCharacterCount,
   getCodeBlockInfo,
   getCodeLanguageOptions,
+  getColorState,
   getDefaultToolbar,
+  getImageWidthPercent,
   getLinkDraft,
   getLinkInfo,
   getLinkPanelPosition,
+  getSelectedImageInfo,
   getTableInfo,
   getToolbarItemState,
+  IMAGE_ALIGNMENTS,
+  IMAGE_MAX_WIDTH_PERCENT,
+  IMAGE_MIN_WIDTH_PERCENT,
+  removeEmptyTextStyle,
+  removeSelectedImage,
   resolveLocale,
   resolveToolbar,
+  resolveUploadLabels,
   setCodeBlockLanguage,
   shouldExitFullscreen,
   submitLink,
   tableActions,
+  TEXT_COLOR_PALETTE,
+  updateSelectedImage,
   uploadImages,
+  type ColorPanelKind,
   type Editor,
+  type EditorAIOptions,
   type EditorChangePayload,
+  type EditorCollabOptions,
   type EditorHighlighter,
   type EditorImageOptions,
   type EditorImageUploadHandler,
+  type EditorMentionOptions,
   type EditorLocaleInput,
   type EditorOutputFormat,
   type EditorUploadError,
   type JSONContent,
   type KEditorHandle,
-  type ToolbarItemName,
+  type ToolbarContext,
+  type ToolbarEntry,
+  type ToolbarItemDescriptor,
 } from "@kui-editor/core";
 import "@kui-editor/core/style.css";
-import { ToolbarIcon } from "./icons";
+import { resolveToolbarIconPaths } from "./icons";
 
 export interface KEditorProps {
   /** Bound value via `v-model`. Format follows `format` (html string by default). */
@@ -45,17 +88,39 @@ export interface KEditorProps {
   defaultValue?: string | JSONContent;
   /** Format of the bound value. Defaults to "html". */
   format?: EditorOutputFormat;
+  /** Placeholder text. Changing it later rebuilds the editor instance. */
   placeholder?: string;
   readOnly?: boolean;
   disabled?: boolean;
-  /** Character limit, enforced by the shared CharacterCount extension. */
+  /** Character limit, enforced by the shared CharacterCount extension. Changing it rebuilds. */
   maxLength?: number;
-  /** Toolbar item list in display order, or `false` to hide the toolbar. */
-  toolbar?: ToolbarItemName[] | false;
+  /**
+   * Toolbar items in display order, or `false` to hide the toolbar.
+   * Accepts built-in item names and `CustomToolbarItem` objects in any mix.
+   */
+  toolbar?: ToolbarEntry[] | false;
   /** Show the footer character counter. Automatically shown when `maxLength` is set. */
   showCount?: boolean;
   locale?: EditorLocaleInput;
   autofocus?: boolean;
+  /**
+   * Force a color scheme for this editor. Omit to follow kui's `[theme-mode="dark"]`.
+   */
+  theme?: "light" | "dark";
+  /**
+   * Extra TipTap extensions appended after the built-in preset (custom nodes, marks, plugins).
+   * Rebuilding on change compares the extension instances, so memoize inline arrays.
+   */
+  extensions?: Extensions;
+  /** Enable Yjs collaboration (Collaboration + CollaborationCaret). Rebuilds when changed. */
+  collab?: EditorCollabOptions;
+  /** AI writing adapter. Enables the AI toolbar item and panel when provided. */
+  ai?: EditorAIOptions;
+  /**
+   * @mention configuration. Typing the trigger character opens a suggestion popup fed by
+   * `items(query)`; changing the trigger character rebuilds the editor instance.
+   */
+  mention?: EditorMentionOptions;
   /**
    * Custom link handler that replaces the built-in link panel.
    * Receives the editor and the href of the link at the current selection ("" when creating one).
@@ -74,15 +139,15 @@ export interface KEditorProps {
   multiple?: boolean;
   /**
    * Custom syntax highlighter for code blocks. Omit for the built-in tokenizer.
-   * Used when the editor is created (changing it later needs a remount).
+   * Changing it later rebuilds the editor instance.
    */
   highlight?: EditorHighlighter;
   /**
    * Markdown input shortcuts (`# `, `**bold**`, `[text](url)`, `++underline++`, ...) and
-   * Markdown paste conversions. Read when the editor is created. Defaults to true.
+   * Markdown paste conversions. Changing it later rebuilds the editor instance. Defaults to true.
    */
   markdownShortcuts?: boolean;
-  /** Clean external HTML pastes through the shared sanitizer. Read when the editor is created. */
+  /** Clean external HTML pastes through the shared sanitizer. Changing it rebuilds. Defaults to true. */
   pasteClean?: boolean;
 }
 
@@ -103,6 +168,21 @@ interface LinkPanelState {
   canRemove: boolean;
 }
 
+interface ColorPanelState {
+  kind: ColorPanelKind;
+  top: number;
+  left: number;
+  current: string | null;
+}
+
+interface AIPanelState {
+  prompt: string;
+  top: number;
+  left: number;
+  status: "idle" | "loading" | "error";
+  error?: string;
+}
+
 const contentEquals = (
   a: string | JSONContent | undefined,
   b: string | JSONContent | undefined,
@@ -118,6 +198,23 @@ const contentEquals = (
 
 const emptyDoc = (): JSONContent => ({ type: "doc", content: [{ type: "paragraph" }] });
 
+// Stable identity tokens for arbitrary extension / Yjs objects used in the rebuild signature.
+const identityIds = new WeakMap<object, number>();
+let identitySeq = 0;
+const idOf = (value: unknown): string => {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "function" || typeof value === "object") {
+    const key = value as object;
+    let id = identityIds.get(key);
+    if (id === undefined) {
+      id = ++identitySeq;
+      identityIds.set(key, id);
+    }
+    return String(id);
+  }
+  return String(value);
+};
+
 export const KEditor = defineComponent({
   name: "KEditor",
   props: {
@@ -129,7 +226,7 @@ export const KEditor = defineComponent({
     disabled: { type: Boolean, default: false },
     maxLength: { type: Number, default: undefined },
     toolbar: {
-      type: [Array, Boolean] as PropType<ToolbarItemName[] | false>,
+      type: [Array, Boolean] as PropType<ToolbarEntry[] | false>,
       default: undefined,
     },
     showCount: { type: Boolean, default: false },
@@ -138,6 +235,11 @@ export const KEditor = defineComponent({
       default: undefined,
     },
     autofocus: { type: Boolean, default: false },
+    theme: { type: String as PropType<"light" | "dark">, default: undefined },
+    extensions: { type: Array as PropType<Extensions>, default: undefined },
+    collab: { type: Object as PropType<EditorCollabOptions>, default: undefined },
+    ai: { type: Object as PropType<EditorAIOptions>, default: undefined },
+    mention: { type: Object as PropType<EditorMentionOptions>, default: undefined },
     requestLink: {
       type: Function as PropType<(editor: Editor, currentHref: string) => void>,
       default: undefined,
@@ -160,50 +262,125 @@ export const KEditor = defineComponent({
   setup(props, { emit, expose }) {
     const tick = ref(0);
     const locale = computed(() => resolveLocale(props.locale));
-    const initialPlaceholder = props.placeholder ?? resolveLocale(props.locale).placeholder;
+    const placeholderText = computed(() => props.placeholder ?? resolveLocale(props.locale).placeholder);
     const initialContent = props.modelValue ?? props.defaultValue ?? "";
-    const initialMarkdownShortcuts = props.markdownShortcuts !== false;
-    const initialPasteClean = props.pasteClean !== false;
 
     const rootRef = ref<HTMLElement | null>(null);
     const panelRef = ref<HTMLElement | null>(null);
-    const fileInputRef = ref<HTMLInputElement | null>(null);
+    const colorPanelRef = ref<HTMLElement | null>(null);
+    const aiPanelRef = ref<HTMLElement | null>(null);
+    const uploadPickerKey = ref(0);
     const linkPanel = ref<LinkPanelState | null>(null);
+    const colorPanel = ref<ColorPanelState | null>(null);
+    const aiPanel = ref<AIPanelState | null>(null);
     const isFullscreen = ref(false);
+    const copyState = ref<"idle" | "copied" | "failed">("idle");
+    let copyTimer: ReturnType<typeof setTimeout> | undefined;
+    let aiController: AbortController | undefined;
+    let lastEmittedValue: string | JSONContent | undefined;
+    // Set while the color panel applies a color itself; that document change must not close the panel.
+    let applyingPanelColor = false;
+
+    // -----------------------------------------------------------------------
+    // Editor lifecycle
+    // -----------------------------------------------------------------------
+    const buildEditorOptions = (content: string | JSONContent) => ({
+      extensions: createEditorExtensions({
+        placeholder: placeholderText.value,
+        maxLength: props.maxLength,
+        highlighter: props.highlight,
+        markdownShortcuts: props.markdownShortcuts !== false,
+        pasteClean: props.pasteClean !== false,
+        extensions: props.extensions,
+        collab: props.collab,
+        renderMentionPopup,
+        mention: props.mention
+          ? {
+              char: props.mention.char,
+              items: (query) => props.mention?.items(query) ?? [],
+              onSelect: (item, current) => props.mention?.onSelect?.(item, current),
+            }
+          : undefined,
+      }),
+      content,
+      editable: !(props.readOnly || props.disabled),
+      enableInputRules: props.markdownShortcuts !== false,
+      enablePasteRules: props.markdownShortcuts !== false,
+      autofocus: props.autofocus ? ("end" as const) : false,
+      onUpdate: ({ editor: current }: { editor: Editor }) => emitChange(current),
+      onTransaction: ({
+        transaction,
+      }: {
+        transaction: { docChanged: boolean; selectionSet: boolean };
+      }) => {
+        tick.value += 1;
+        // Only document/selection changes make the open link / color panels stale.
+        // Focus/blur meta transactions (e.g. when the panel takes focus) must not close them.
+        if (!transaction.docChanged && !transaction.selectionSet) return;
+        if (linkPanel.value) linkPanel.value = null;
+        if (!applyingPanelColor && colorPanel.value) colorPanel.value = null;
+      },
+      onCreate: ({ editor: current }: { editor: Editor }) => emit("ready", current),
+      onFocus: ({ event }: { event: FocusEvent }) => emit("focus", event),
+      onBlur: ({ event }: { event: FocusEvent }) => emit("blur", event),
+    });
 
     const emitChange = (editor: Editor) => {
       const html = editor.getHTML();
       const json = editor.getJSON();
-      const payload: EditorChangePayload = { html, json, text: editor.getText(), editor };
+      const payload: EditorChangePayload = {
+        html,
+        json,
+        text: editor.getText(),
+        editor,
+        schemaVersion: EDITOR_SCHEMA_VERSION,
+      };
       const value = props.format === "json" ? json : html;
+      lastEmittedValue = value;
       emit("update:modelValue", value);
       emit("change", value, payload);
     };
 
-    const editor = useEditor({
-      extensions: createEditorExtensions({
-        placeholder: initialPlaceholder,
-        maxLength: props.maxLength,
-        highlighter: props.highlight,
-        markdownShortcuts: initialMarkdownShortcuts,
-        pasteClean: initialPasteClean,
-      }),
-      content: initialContent,
-      editable: !(props.readOnly || props.disabled),
-      enableInputRules: initialMarkdownShortcuts,
-      enablePasteRules: initialMarkdownShortcuts,
-      autofocus: props.autofocus ? "end" : false,
-      onUpdate: ({ editor: current }) => emitChange(current),
-      onTransaction: () => {
-        tick.value += 1;
-        // Any document or selection change makes the open link panel stale.
-        if (linkPanel.value) linkPanel.value = null;
-      },
-      onCreate: ({ editor: current }) => emit("ready", current),
-      onFocus: ({ event }) => emit("focus", event as FocusEvent),
-      onBlur: ({ event }) => emit("blur", event as FocusEvent),
+    // Options that are only read when the TipTap editor is created; changing any of
+    // them rebuilds the instance (preserving the current document).
+    const rebuildSignature = computed(() => {
+      const collab = props.collab;
+      return [
+        placeholderText.value,
+        props.maxLength ?? "",
+        idOf(props.highlight),
+        props.markdownShortcuts !== false ? "1" : "0",
+        props.pasteClean !== false ? "1" : "0",
+        props.extensions ? props.extensions.map((extension) => idOf(extension)).join(",") : "-",
+        collab ? idOf(collab.document) : "-",
+        collab?.field ?? "",
+        collab?.awareness ? idOf(collab.awareness) : "",
+        collab?.user?.name ?? "",
+        collab?.user?.color ?? "",
+        props.mention ? (props.mention.char ?? "@") : "-",
+      ].join("|");
     });
 
+    const closeAllPanels = () => {
+      linkPanel.value = null;
+      colorPanel.value = null;
+      if (aiPanel.value) closeAIPanel(false);
+    };
+
+    const editor = useEditor(buildEditorOptions(initialContent));
+
+    const rebuildEditor = () => {
+      const current = editor.value;
+      if (!current || current.isDestroyed) return;
+      const content = props.format === "json" ? current.getJSON() : current.getHTML();
+      closeAllPanels();
+      current.destroy();
+      editor.value = new VueTipTapEditor(buildEditorOptions(content));
+    };
+
+    // -----------------------------------------------------------------------
+    // Link panel
+    // -----------------------------------------------------------------------
     const closeLinkPanel = (refocusEditor = false) => {
       if (!linkPanel.value) return;
       linkPanel.value = null;
@@ -217,8 +394,9 @@ export const KEditor = defineComponent({
       }
       const root = rootRef.value;
       if (!root) return;
+      colorPanel.value = null;
       const draft = getLinkDraft(current);
-      const position = getLinkPanelPosition(root, anchor);
+      const position = getLinkPanelPosition(root, anchor, 288, 208);
       linkPanel.value = { ...draft, ...position, canRemove: !!getLinkInfo(current) };
       nextTick(() => {
         const input = panelRef.value?.querySelector<HTMLInputElement>('[data-field="href"]');
@@ -236,6 +414,132 @@ export const KEditor = defineComponent({
       if (anchor) openLinkPanel(current, anchor);
     };
 
+    // -----------------------------------------------------------------------
+    // Color palette panel
+    // -----------------------------------------------------------------------
+    const closeColorPanel = (refocusEditor = false) => {
+      if (!colorPanel.value) return;
+      colorPanel.value = null;
+      if (refocusEditor) editor.value?.commands.focus();
+    };
+
+    const openColorPanel = (kind: ColorPanelKind, current: Editor, anchor: HTMLElement) => {
+      if (colorPanel.value?.kind === kind) {
+        closeColorPanel(true);
+        return;
+      }
+      const root = rootRef.value;
+      if (!root) return;
+      linkPanel.value = null;
+      const state = getColorState(current);
+      const position = getLinkPanelPosition(root, anchor, 258, 400);
+      colorPanel.value = {
+        kind,
+        ...position,
+        current: kind === "text" ? state.text : state.background,
+      };
+      nextTick(() => colorPanelRef.value?.focus());
+    };
+
+    const applyPanelColor = (color: string | null, close: boolean) => {
+      const panel = colorPanel.value;
+      const current = editor.value;
+      if (!panel || !current) return;
+      applyingPanelColor = true;
+      try {
+        applyColor(current, panel.kind, color, { focus: close });
+        if (!color) removeEmptyTextStyle(current);
+      } finally {
+        applyingPanelColor = false;
+      }
+      if (close) closeColorPanel(true);
+      else if (colorPanel.value) colorPanel.value = { ...colorPanel.value, current: color };
+    };
+
+    const chooseColor = (color: string | null) => applyPanelColor(color, true);
+
+    // -----------------------------------------------------------------------
+    // AI panel
+    // -----------------------------------------------------------------------
+    const closeAIPanel = (refocusEditor = false) => {
+      if (aiController) {
+        aiController.abort();
+        aiController = undefined;
+      }
+      if (!aiPanel.value) return;
+      aiPanel.value = null;
+      if (refocusEditor) editor.value?.commands.focus();
+    };
+
+    const openAIPanel = (_current: Editor, anchor: HTMLElement) => {
+      if (aiPanel.value) {
+        closeAIPanel(true);
+        return;
+      }
+      if (!props.ai) return;
+      const root = rootRef.value;
+      if (!root) return;
+      linkPanel.value = null;
+      colorPanel.value = null;
+      const suite = locale.value;
+      const position = getLinkPanelPosition(root, anchor, 320, 232);
+      aiPanel.value = {
+        ...position,
+        prompt: props.ai.prompt ?? suite.aiPromptDefault,
+        status: "idle",
+      };
+      nextTick(() => {
+        const textarea = aiPanelRef.value?.querySelector<HTMLTextAreaElement>("textarea");
+        textarea?.focus();
+        textarea?.select();
+      });
+    };
+
+    const generateAI = async () => {
+      const panel = aiPanel.value;
+      const current = editor.value;
+      const ai = props.ai;
+      if (!panel || !current || !ai || panel.status === "loading") return;
+      const controller = new AbortController();
+      aiController = controller;
+      const prepared = createAIRequest(current, panel.prompt.trim(), controller.signal);
+      aiPanel.value = { ...panel, status: "loading", error: undefined };
+      try {
+        const result = await ai.write(prepared.request);
+        if (controller.signal.aborted || editor.value !== current || !aiPanel.value) return;
+        if (typeof result !== "string" || !result.trim()) {
+          aiPanel.value = {
+            ...aiPanel.value,
+            status: "error",
+            error: resolveLocale(props.locale).aiFailed,
+          };
+          return;
+        }
+        if (applyAIResult(current, { from: prepared.from, to: prepared.to }, result)) {
+          aiController = undefined;
+          closeAIPanel(false);
+        } else {
+          aiPanel.value = {
+            ...aiPanel.value,
+            status: "error",
+            error: resolveLocale(props.locale).aiFailed,
+          };
+        }
+      } catch (error) {
+        if (controller.signal.aborted || editor.value !== current) return;
+        const message =
+          error instanceof Error && error.message
+            ? error.message
+            : resolveLocale(props.locale).aiFailed;
+        if (aiPanel.value) aiPanel.value = { ...aiPanel.value, status: "error", error: message };
+      } finally {
+        if (aiController === controller) aiController = undefined;
+      }
+    };
+
+    // -----------------------------------------------------------------------
+    // Image pick / upload
+    // -----------------------------------------------------------------------
     const getImageOptions = (): EditorImageOptions | undefined => {
       if (!props.upload) return undefined;
       return {
@@ -243,12 +547,16 @@ export const KEditor = defineComponent({
         accept: props.accept,
         maxSize: props.maxSize,
         multiple: props.multiple,
+        labels: resolveUploadLabels(locale.value),
+        renderUploadPlaceholder,
         onError: (error) => emit("uploadError", error),
       };
     };
 
     const requestImage = () => {
-      const input = fileInputRef.value;
+      const input = rootRef.value?.querySelector<HTMLInputElement>(
+        ".k-editor-file-upload input[type='file']",
+      );
       if (!input) return;
       input.value = "";
       input.click();
@@ -269,21 +577,37 @@ export const KEditor = defineComponent({
     };
 
     const onDocumentKeydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (colorPanel.value) {
+          event.preventDefault();
+          closeColorPanel(true);
+          return;
+        }
+        if (aiPanel.value) {
+          event.preventDefault();
+          closeAIPanel(true);
+          return;
+        }
+      }
       if (!shouldExitFullscreen(event, isFullscreen.value)) return;
       event.preventDefault();
       exitFullscreen();
     };
 
-    const onFileInputChange = (event: Event) => {
-      const input = event.target as HTMLInputElement;
-      const files = input.files ? Array.from(input.files) : [];
-      input.value = "";
+    // kui Upload only acts as the picker for the hidden file input: every selected file is
+    // intercepted before upload (returning false skips its own XHR pipeline) and handed to the
+    // editor's upload adapter; bumping the key remounts Upload so stale hidden state is cleared.
+    const onUploadBefore = (_item: unknown, file: File) => {
+      uploadPickerKey.value += 1;
       const current = editor.value;
       const options = getImageOptions();
-      if (!current || !options || files.length === 0) return;
-      void uploadImages(current, files, options);
+      if (current && options) void uploadImages(current, [file], options);
+      return false;
     };
 
+    // -----------------------------------------------------------------------
+    // Link panel handlers
+    // -----------------------------------------------------------------------
     const updateLinkField = (field: "href" | "text", value: string) => {
       if (linkPanel.value) linkPanel.value[field] = value;
     };
@@ -321,15 +645,51 @@ export const KEditor = defineComponent({
       }
     };
 
-    const onDocumentMousedown = (event: MouseEvent) => {
-      if (!linkPanel.value) return;
-      const target = event.target as Element | null;
-      if (target && typeof target.closest === "function") {
-        // Clicks inside the panel and on the link toggle button are handled by their own handlers.
-        if (target.closest(".k-editor-link-panel")) return;
-        if (target.closest('[data-item="link"]')) return;
+    const onAIPanelKeydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeAIPanel(true);
+        return;
       }
-      closeLinkPanel();
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        void generateAI();
+      }
+    };
+
+    const onDocumentMousedown = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      const closest = (selector: string) =>
+        target && typeof target.closest === "function" ? target.closest(selector) : null;
+      if (linkPanel.value && !closest(".k-editor-link-panel") && !closest('[data-item="link"]')) {
+        closeLinkPanel();
+      }
+      if (
+        colorPanel.value &&
+        !closest(".k-editor-color-panel") &&
+        !closest('[data-item="textColor"]') &&
+        !closest('[data-item="backgroundColor"]')
+      ) {
+        closeColorPanel();
+      }
+      if (aiPanel.value && !closest(".k-editor-ai-panel") && !closest('[data-item="ai"]')) {
+        closeAIPanel();
+      }
+    };
+
+    // -----------------------------------------------------------------------
+    // Code bar
+    // -----------------------------------------------------------------------
+    const handleCopyCode = async () => {
+      const current = editor.value;
+      if (!current) return;
+      const ok = await copyCodeBlock(current);
+      copyState.value = ok ? "copied" : "failed";
+      if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        copyState.value = "idle";
+      }, 1600);
     };
 
     let unbindImageEvents: (() => void) | undefined;
@@ -345,21 +705,35 @@ export const KEditor = defineComponent({
     onBeforeUnmount(() => {
       document.removeEventListener("mousedown", onDocumentMousedown);
       document.removeEventListener("keydown", onDocumentKeydown);
+      if (copyTimer) clearTimeout(copyTimer);
+      if (aiController) aiController.abort();
       exitFullscreen();
       unbindImageEvents?.();
     });
 
+    // -----------------------------------------------------------------------
+    // Controlled value sync: skip the diff entirely when the value is the one we
+    // just emitted (the common v-model round trip), only reading the document when
+    // the parent actually supplied something different.
+    // -----------------------------------------------------------------------
     watch(
       () => props.modelValue,
       (value) => {
         const current = editor.value;
         if (!current || value === undefined) return;
+        if (value === lastEmittedValue) return;
         const currentValue = props.format === "json" ? current.getJSON() : current.getHTML();
-        if (contentEquals(value, currentValue)) return;
+        if (contentEquals(value, currentValue)) {
+          lastEmittedValue = value;
+          return;
+        }
         current.commands.setContent(value, { emitUpdate: false });
+        lastEmittedValue = value;
         tick.value += 1;
       },
     );
+
+    watch(rebuildSignature, rebuildEditor);
 
     watch(
       () => [props.readOnly, props.disabled],
@@ -373,7 +747,7 @@ export const KEditor = defineComponent({
       void tick.value;
       const items =
         props.toolbar === undefined
-          ? getDefaultToolbar({ imageUpload: !!props.upload })
+          ? getDefaultToolbar({ imageUpload: !!props.upload, ai: !!props.ai })
           : props.toolbar;
       return resolveToolbar(items);
     });
@@ -391,6 +765,11 @@ export const KEditor = defineComponent({
     const codeInfo = computed(() => {
       void tick.value;
       return editor.value ? getCodeBlockInfo(editor.value) : null;
+    });
+
+    const imageInfo = computed(() => {
+      void tick.value;
+      return editor.value ? getSelectedImageInfo(editor.value) : null;
     });
 
     const limitReached = computed(
@@ -417,6 +796,8 @@ export const KEditor = defineComponent({
         const current = editor.value;
         if (!current) return;
         current.commands.setContent(value, { emitUpdate: false });
+        if (props.format === "json") lastEmittedValue = current.getJSON();
+        else lastEmittedValue = current.getHTML();
         tick.value += 1;
         emitChange(current);
       },
@@ -434,11 +815,43 @@ export const KEditor = defineComponent({
 
     expose(handle);
 
+    const toolbarContextFor = (_current: Editor, anchor: HTMLElement): ToolbarContext => ({
+      requestLink: (target) => requestLink(target, anchor),
+      requestImage,
+      toggleFullscreen,
+      openPalette: (kind, target) => openColorPanel(kind, target, anchor),
+      requestAI: (target) => openAIPanel(target, anchor),
+    });
+
+    const paletteFor = (kind: ColorPanelKind): readonly string[] =>
+      kind === "text" ? TEXT_COLOR_PALETTE : BACKGROUND_COLOR_PALETTE;
+
+    const runToolbarItem = (
+      item: ToolbarItemDescriptor,
+      eventOrAnchor?: MouseEvent | HTMLElement,
+    ) => {
+      const current = editor.value;
+      if (!current) return;
+      let anchor: HTMLElement | null = null;
+      if (eventOrAnchor instanceof HTMLElement) anchor = eventOrAnchor;
+      else if (eventOrAnchor && typeof eventOrAnchor === "object") {
+        const target = (eventOrAnchor as { currentTarget?: unknown }).currentTarget;
+        if (target instanceof HTMLElement) anchor = target;
+      }
+      if (!anchor && rootRef.value) {
+        anchor = rootRef.value.querySelector<HTMLElement>(`[data-item="${item.name}"]`);
+      }
+      item.run(current, toolbarContextFor(current, anchor ?? rootRef.value ?? document.body));
+    };
+
     return () => {
       const current = editor.value;
       const suite = locale.value;
       const showToolbar = current && groups.value.length > 0;
       const panel = linkPanel.value;
+      const palette = colorPanel.value;
+      const ai = aiPanel.value;
+      const editable = !props.readOnly && !props.disabled;
 
       return (
         <div
@@ -451,6 +864,8 @@ export const KEditor = defineComponent({
               "is-disabled": props.disabled,
               "is-readonly": props.readOnly,
               "is-fullscreen": isFullscreen.value,
+              "is-dark": props.theme === "dark",
+              "is-light": props.theme === "light",
             },
           ]}
           aria-disabled={props.disabled ? "true" : undefined}
@@ -458,57 +873,66 @@ export const KEditor = defineComponent({
           {showToolbar && (
             <div class="k-editor-toolbar" role="toolbar" aria-label={suite.toolbar}>
               {groups.value.map((group) => (
-                <div class="k-editor-toolbar-group" key={group.name}>
+                <div class="k-editor-toolbar-group" role="group" key={group.name}>
                   {group.items.map((item) => {
                     const state = current
                       ? getToolbarItemState(item, current, { fullscreen: isFullscreen.value })
                       : { active: false, disabled: true };
-                    const label =
-                      suite[
-                        state.active && item.activeLabelKey ? item.activeLabelKey : item.labelKey
-                      ];
+                    const label = item.custom
+                      ? (item.label ?? item.name)
+                      : suite[
+                          state.active && item.activeLabelKey
+                            ? item.activeLabelKey
+                            : item.labelKey!
+                        ];
                     const icon = state.active && item.activeIcon ? item.activeIcon : item.icon;
+                    const iconPaths = resolveToolbarIconPaths(icon, item.svgPath);
+                    const disabled =
+                      state.disabled ||
+                      props.disabled ||
+                      (item.name === "image" && !props.upload) ||
+                      (item.name === "ai" && !props.ai);
                     return (
-                      <button
-                        key={item.name}
-                        type="button"
-                        data-item={item.name}
-                        class={["k-editor-toolbar-item", { "is-active": state.active }]}
-                        title={label}
-                        aria-label={label}
-                        aria-pressed={item.isActive ? state.active : undefined}
-                        disabled={
-                          state.disabled ||
-                          props.disabled ||
-                          (item.name === "image" && !props.upload)
-                        }
-                        onMousedown={(event: MouseEvent) => event.preventDefault()}
-                        onClick={(event: MouseEvent) => {
-                          if (!current) return;
-                          const button = event.currentTarget as HTMLElement;
-                          item.run(current, {
-                            requestLink: (target) => requestLink(target, button),
-                            requestImage,
-                            toggleFullscreen,
-                          });
-                        }}
-                      >
-                        <ToolbarIcon name={icon} />
-                      </button>
+                      <Tooltip key={item.name} title={label}>
+                        <Button
+                          data-item={item.name}
+                          class={[
+                            "k-editor-toolbar-item",
+                            {
+                              "is-active": state.active,
+                              "has-label": !!(item.custom && item.label),
+                            },
+                          ]}
+                          type={state.active ? "primary" : "text"}
+                          theme={state.active ? "plain" : undefined}
+                          size="small"
+                          icon={iconPaths.length > 0 ? iconPaths : undefined}
+                          disabled={disabled}
+                          aria-label={label}
+                          aria-pressed={item.isActive ? state.active : undefined}
+                          onMousedown={(event: MouseEvent) => event.preventDefault()}
+                          onClick={(event: MouseEvent) => runToolbarItem(item, event)}
+                        >
+                          {item.custom && item.label ? (
+                            <span class="k-editor-toolbar-label">{label}</span>
+                          ) : null}
+                        </Button>
+                      </Tooltip>
                     );
                   })}
                 </div>
               ))}
             </div>
           )}
-          {current && tableInfo.value && !props.readOnly && !props.disabled && (
+          {current && tableInfo.value && editable && (
             <div class="k-editor-table-bar" role="toolbar" aria-label={suite.tableBar}>
               {tableActions.map((action) => {
                 const label = suite[action.labelKey];
                 return (
-                  <button
+                  <Button
                     key={action.name}
-                    type="button"
+                    size="small"
+                    type="text"
                     data-table-action={action.name}
                     class={["k-editor-table-action", { "is-danger": action.danger }]}
                     title={label}
@@ -518,47 +942,176 @@ export const KEditor = defineComponent({
                     onClick={() => action.run(current)}
                   >
                     {label}
-                  </button>
+                  </Button>
                 );
               })}
             </div>
           )}
-          {current && codeInfo.value && !props.readOnly && !props.disabled && (
+          {current && codeInfo.value && editable && (
             <div class="k-editor-code-bar" role="toolbar" aria-label={suite.codeBar}>
               <span class="k-editor-code-label">{suite.codeLanguage}</span>
-              <select
+              <Select
+                size="small"
                 class="k-editor-code-language"
                 data-code-language
                 aria-label={suite.codeLanguage}
-                value={codeInfo.value.language}
-                onChange={(event: Event) => {
-                  setCodeBlockLanguage(current, (event.target as HTMLSelectElement).value);
+                modelValue={codeInfo.value.language}
+                options={getCodeLanguageOptions(codeInfo.value.language)}
+                clearable={false}
+                onUpdate:modelValue={(value: unknown) => {
+                  setCodeBlockLanguage(
+                    current,
+                    String(Array.isArray(value) ? value[0] : value),
+                  );
                 }}
+              />
+              <Button
+                size="small"
+                type="text"
+                class={[
+                  "k-editor-table-action",
+                  "k-editor-code-copy",
+                  { "is-copied": copyState.value === "copied" },
+                ]}
+                data-code-action="copy"
+                aria-live="polite"
+                title={copyState.value === "copied" ? suite.codeCopied : suite.copyCode}
+                onMousedown={(event: MouseEvent) => event.preventDefault()}
+                onClick={() => void handleCopyCode()}
               >
-                {getCodeLanguageOptions(codeInfo.value.language).map((option) => (
-                  <option
-                    key={option.value}
-                    value={option.value}
-                    selected={option.value === codeInfo.value?.language}
-                  >
-                    {option.label}
-                  </option>
-                ))}
-              </select>
+                {copyState.value === "copied"
+                  ? suite.codeCopied
+                  : copyState.value === "failed"
+                    ? suite.copyFailed
+                    : suite.copyCode}
+              </Button>
+            </div>
+          )}
+          {current && imageInfo.value && editable && (
+            <div class="k-editor-image-bar" role="toolbar" aria-label={suite.imageBar}>
+              {IMAGE_ALIGNMENTS.map((align) => (
+                <Button
+                  key={align}
+                  size="small"
+                  type={imageInfo.value?.align === align ? "primary" : "text"}
+                  theme={imageInfo.value?.align === align ? "plain" : undefined}
+                  data-image-align={align}
+                  class={[
+                    "k-editor-table-action",
+                    { "is-active": imageInfo.value?.align === align },
+                  ]}
+                  title={
+                    align === "left"
+                      ? suite.alignLeft
+                      : align === "center"
+                        ? suite.alignCenter
+                        : suite.alignRight
+                  }
+                  aria-label={
+                    align === "left"
+                      ? suite.alignLeft
+                      : align === "center"
+                        ? suite.alignCenter
+                        : suite.alignRight
+                  }
+                  aria-pressed={imageInfo.value?.align === align}
+                  onMousedown={(event: MouseEvent) => event.preventDefault()}
+                  onClick={() => updateSelectedImage(current, { align })}
+                >
+                  {align === "left"
+                    ? suite.alignLeft
+                    : align === "center"
+                      ? suite.alignCenter
+                      : suite.alignRight}
+                </Button>
+              ))}
+              <label class="k-editor-image-field">
+                <span>{suite.imageWidth}</span>
+                <span
+                  class="k-editor-image-range"
+                  data-image-width
+                  aria-label={suite.imageWidth}
+                  onMousedown={(event: MouseEvent) => event.stopPropagation()}
+                >
+                  <Slider
+                    size="small"
+                    min={IMAGE_MIN_WIDTH_PERCENT}
+                    max={IMAGE_MAX_WIDTH_PERCENT}
+                    step={5}
+                    modelValue={getImageWidthPercent(imageInfo.value)}
+                    onUpdate:modelValue={(value: unknown) => {
+                      updateSelectedImage(current, {
+                        width: `${Array.isArray(value) ? value[0] : value}%`,
+                      });
+                    }}
+                  />
+                </span>
+                <span class="k-editor-image-value">
+                  {getImageWidthPercent(imageInfo.value)}%
+                </span>
+              </label>
+              <Button
+                size="small"
+                type="text"
+                class="k-editor-table-action"
+                data-image-action="reset-width"
+                disabled={!imageInfo.value.width}
+                title={suite.imageResetWidth}
+                onMousedown={(event: MouseEvent) => event.preventDefault()}
+                onClick={() => updateSelectedImage(current, { width: null })}
+              >
+                {suite.imageResetWidth}
+              </Button>
+              <label class="k-editor-image-field">
+                <span>{suite.imageAlt}</span>
+                <Input
+                  clearable={false}
+                  size="small"
+                  class="k-editor-image-input"
+                  data-image-alt
+                  modelValue={imageInfo.value.alt ?? ""}
+                  placeholder={suite.imageAltPlaceholder}
+                  onUpdate:modelValue={(value: string) => {
+                    updateSelectedImage(current, { alt: value });
+                  }}
+                />
+              </label>
+              <label class="k-editor-image-field">
+                <span>{suite.imageCaption}</span>
+                <Input
+                  clearable={false}
+                  size="small"
+                  class="k-editor-image-input"
+                  data-image-caption
+                  modelValue={imageInfo.value.caption ?? ""}
+                  placeholder={suite.imageCaptionPlaceholder}
+                  onUpdate:modelValue={(value: string) => {
+                    updateSelectedImage(current, { caption: value || null });
+                  }}
+                />
+              </label>
+              <Button
+                size="small"
+                type="text"
+                class="k-editor-table-action is-danger"
+                data-image-action="remove"
+                title={suite.imageDelete}
+                onMousedown={(event: MouseEvent) => event.preventDefault()}
+                onClick={() => removeSelectedImage(current)}
+              >
+                {suite.imageDelete}
+              </Button>
             </div>
           )}
           {props.upload && (
-            <input
-              ref={(el: unknown) => {
-                fileInputRef.value = el instanceof HTMLInputElement ? el : null;
-              }}
-              class="k-editor-file-input"
-              type="file"
+            <Upload
+              key={uploadPickerKey.value}
+              class="k-editor-file-upload"
               accept={props.accept ?? DEFAULT_IMAGE_ACCEPT}
               multiple={props.multiple}
-              aria-hidden="true"
-              tabindex={-1}
-              onChange={onFileInputChange}
+              validateAccept={false}
+              showUploadList={false}
+              onBeforeUpload={onUploadBefore}
             />
           )}
           {panel && current && (
@@ -574,58 +1127,165 @@ export const KEditor = defineComponent({
             >
               <label class="k-editor-link-field">
                 <span class="k-editor-link-label">{suite.linkUrl}</span>
-                <input
+                <Input
+                  clearable={false}
+                  size="small"
                   class="k-editor-link-input"
                   data-field="href"
                   type="text"
                   inputmode="url"
-                  value={panel.href}
+                  modelValue={panel.href}
                   placeholder={suite.linkUrlPlaceholder}
-                  onInput={(event: Event) => {
-                    updateLinkField("href", (event.target as HTMLInputElement).value);
-                  }}
+                  onUpdate:modelValue={(value: string) => updateLinkField("href", value)}
                 />
               </label>
               <label class="k-editor-link-field">
                 <span class="k-editor-link-label">{suite.linkText}</span>
-                <input
+                <Input
+                  clearable={false}
+                  size="small"
                   class="k-editor-link-input"
                   data-field="text"
                   type="text"
-                  value={panel.text}
+                  modelValue={panel.text}
                   placeholder={suite.linkTextPlaceholder}
-                  onInput={(event: Event) => {
-                    updateLinkField("text", (event.target as HTMLInputElement).value);
-                  }}
+                  onUpdate:modelValue={(value: string) => updateLinkField("text", value)}
                 />
               </label>
               <div class="k-editor-link-actions">
-                <button
-                  type="button"
+                <Button
+                  size="small"
+                  type="primary"
                   class="k-editor-link-action is-primary"
                   data-action="apply"
                   onClick={submitLinkPanel}
                 >
                   {suite.linkApply}
-                </button>
+                </Button>
                 {panel.canRemove && (
-                  <button
-                    type="button"
+                  <Button
+                    size="small"
+                    type="text"
                     class="k-editor-link-action is-danger"
                     data-action="remove"
                     onClick={removeLinkFromPanel}
                   >
                     {suite.linkRemove}
-                  </button>
+                  </Button>
                 )}
-                <button
-                  type="button"
+                <Button
+                  size="small"
                   class="k-editor-link-action"
                   data-action="cancel"
                   onClick={() => closeLinkPanel(true)}
                 >
                   {suite.linkCancel}
-                </button>
+                </Button>
+              </div>
+            </div>
+          )}
+          {palette && current && (
+            <div
+              ref={(el: unknown) => {
+                colorPanelRef.value = el instanceof HTMLElement ? el : null;
+              }}
+              class="k-editor-color-panel"
+              role="dialog"
+              aria-label={palette.kind === "text" ? suite.textColor : suite.backgroundColor}
+              tabindex={-1}
+              style={{ top: `${palette.top}px`, left: `${palette.left}px` }}
+              onKeydown={(event: KeyboardEvent) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  closeColorPanel(true);
+                }
+              }}
+            >
+              <span class="k-editor-color-title">
+                {palette.kind === "text" ? suite.textColor : suite.backgroundColor}
+              </span>
+              <ColorPickerPanel
+                modelValue={palette.current ?? "#000000"}
+                presets={[...paletteFor(palette.kind)]}
+                mode="hex"
+                disabledAlpha
+                onChange={(color: string) => applyPanelColor(color, false)}
+              />
+              <div class="k-editor-color-footer">
+                <Button
+                  size="small"
+                  data-color-action="clear"
+                  onMousedown={(event: MouseEvent) => event.preventDefault()}
+                  onClick={() => chooseColor(null)}
+                >
+                  {suite.defaultColor}
+                </Button>
+                <Button
+                  size="small"
+                  type="primary"
+                  data-color-action="confirm"
+                  onClick={() => closeColorPanel(true)}
+                >
+                  {suite.colorDone}
+                </Button>
+              </div>
+            </div>
+          )}
+          {ai && current && (
+            <div
+              ref={(el: unknown) => {
+                aiPanelRef.value = el instanceof HTMLElement ? el : null;
+              }}
+              class="k-editor-link-panel k-editor-ai-panel"
+              role="dialog"
+              aria-label={suite.aiPanel}
+              style={{ top: `${ai.top}px`, left: `${ai.left}px` }}
+              onKeydown={onAIPanelKeydown}
+            >
+              <label class="k-editor-link-field">
+                <span class="k-editor-link-label">{suite.aiPrompt}</span>
+                <TextArea
+                  class="k-editor-ai-textarea"
+                  data-ai-prompt
+                  modelValue={ai.prompt}
+                  placeholder={suite.aiPromptPlaceholder}
+                  disabled={ai.status === "loading"}
+                  onUpdate:modelValue={(value: string) => {
+                    if (aiPanel.value) {
+                      aiPanel.value = { ...aiPanel.value, prompt: value };
+                    }
+                  }}
+                />
+              </label>
+              {(ai.status === "loading" || ai.status === "error") && (
+                <div
+                  class={["k-editor-ai-status", { "is-error": ai.status === "error" }]}
+                  role={ai.status === "error" ? "alert" : "status"}
+                  aria-live="polite"
+                >
+                  {ai.status === "loading" ? suite.aiLoading : ai.error ?? suite.aiFailed}
+                </div>
+              )}
+              <div class="k-editor-link-actions">
+                <Button
+                  size="small"
+                  type="primary"
+                  class="k-editor-link-action is-primary"
+                  data-ai-action="generate"
+                  disabled={ai.status === "loading" || !ai.prompt.trim()}
+                  onClick={() => void generateAI()}
+                >
+                  {suite.aiGenerate}
+                </Button>
+                <Button
+                  size="small"
+                  class="k-editor-link-action"
+                  data-ai-action="cancel"
+                  onClick={() => closeAIPanel(true)}
+                >
+                  {suite.aiCancel}
+                </Button>
               </div>
             </div>
           )}

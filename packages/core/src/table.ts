@@ -1,5 +1,6 @@
 import type { Editor } from "./types";
 import type { Node as ProseMirrorNode, ResolvedPos } from "@tiptap/pm/model";
+import { CellSelection } from "@tiptap/pm/tables";
 
 /** Default table shape inserted by the `table` toolbar item. */
 export const DEFAULT_TABLE_ROWS = 3;
@@ -24,10 +25,28 @@ export interface InsertTableOptions {
 }
 
 export type TableActionName =
-  "addRowAfter" | "addColumnAfter" | "deleteRow" | "deleteColumn" | "deleteTable";
+  | "addRowBefore"
+  | "addRowAfter"
+  | "addColumnBefore"
+  | "addColumnAfter"
+  | "deleteRow"
+  | "deleteColumn"
+  | "mergeCells"
+  | "splitCell"
+  | "toggleHeaderRow"
+  | "deleteTable";
 
 export type TableActionLabelKey =
-  "tableAddRow" | "tableAddColumn" | "tableDeleteRow" | "tableDeleteColumn" | "tableDelete";
+  | "tableAddRowBefore"
+  | "tableAddRow"
+  | "tableAddColumnBefore"
+  | "tableAddColumn"
+  | "tableDeleteRow"
+  | "tableDeleteColumn"
+  | "tableMergeCells"
+  | "tableSplitCell"
+  | "tableToggleHeader"
+  | "tableDelete";
 
 export interface TableActionDescriptor {
   name: TableActionName;
@@ -75,6 +94,62 @@ export function getTableInfo(editor: Editor): EditorTableInfo | null {
   };
 }
 
+/** The table cell node containing the selection, if any. */
+export function getActiveTableCell(
+  editor: Editor,
+): { node: ProseMirrorNode; pos: number } | null {
+  const selection = editor.state.selection as unknown as {
+    $anchorCell?: ResolvedPos;
+    $from: ResolvedPos;
+  };
+  const $pos = selection.$anchorCell ?? selection.$from;
+  for (let depth = $pos.depth; depth > 0; depth -= 1) {
+    const node = $pos.node(depth);
+    if (node.type.name === "tableCell" || node.type.name === "tableHeader") {
+      return { node, pos: $pos.before(depth) };
+    }
+  }
+  return null;
+}
+
+function countSelectedCells(selection: unknown): number {
+  if (!(selection instanceof CellSelection)) return 0;
+  let count = 0;
+  selection.forEachCell(() => {
+    count += 1;
+  });
+  return count;
+}
+
+/** True when at least two cells are selected (merge is possible). */
+export function canMergeTableCells(editor: Editor): boolean {
+  return countSelectedCells(editor.state.selection) > 1;
+}
+
+/** True when the active cell spans more than one row/column (split is possible). */
+export function canSplitTableCell(editor: Editor): boolean {
+  const cell = getActiveTableCell(editor);
+  if (!cell) return false;
+  return Number(cell.node.attrs.colspan ?? 1) > 1 || Number(cell.node.attrs.rowspan ?? 1) > 1;
+}
+
+/** Number of rows/columns and selection ranges, shared by the table bar and tests. */
+export function getTableSelectionInfo(editor: Editor): {
+  cellCount: number;
+  canMerge: boolean;
+  canSplit: boolean;
+  inHeaderRow: boolean;
+} {
+  const selection = editor.state.selection;
+  const cellCount = countSelectedCells(selection);
+  return {
+    cellCount,
+    canMerge: canMergeTableCells(editor),
+    canSplit: canSplitTableCell(editor),
+    inHeaderRow: editor.isActive("tableHeader"),
+  };
+}
+
 /** Insert a table at the current selection. Returns true when the command ran. */
 export function insertTable(editor: Editor, options: InsertTableOptions = {}): boolean {
   return editor
@@ -91,14 +166,28 @@ export function insertTable(editor: Editor, options: InsertTableOptions = {}): b
 /**
  * Contextual table actions rendered by the shells while the selection is inside a table.
  * Delete row/column are disabled on the last remaining row/column so the table is only
- * removed through the explicit `deleteTable` action.
+ * removed through the explicit `deleteTable` action. Merge/split reflect the selection.
  */
 export const tableActions: TableActionDescriptor[] = [
+  {
+    name: "addRowBefore",
+    labelKey: "tableAddRowBefore",
+    run: (editor) => {
+      editor.chain().focus().addRowBefore().run();
+    },
+  },
   {
     name: "addRowAfter",
     labelKey: "tableAddRow",
     run: (editor) => {
       editor.chain().focus().addRowAfter().run();
+    },
+  },
+  {
+    name: "addColumnBefore",
+    labelKey: "tableAddColumnBefore",
+    run: (editor) => {
+      editor.chain().focus().addColumnBefore().run();
     },
   },
   {
@@ -130,6 +219,29 @@ export const tableActions: TableActionDescriptor[] = [
     isDisabled: (editor) => {
       const info = getTableInfo(editor);
       return !info || info.columns <= 1;
+    },
+  },
+  {
+    name: "mergeCells",
+    labelKey: "tableMergeCells",
+    run: (editor) => {
+      editor.chain().focus().mergeCells().run();
+    },
+    isDisabled: (editor) => !canMergeTableCells(editor),
+  },
+  {
+    name: "splitCell",
+    labelKey: "tableSplitCell",
+    run: (editor) => {
+      editor.chain().focus().splitCell().run();
+    },
+    isDisabled: (editor) => !canSplitTableCell(editor),
+  },
+  {
+    name: "toggleHeaderRow",
+    labelKey: "tableToggleHeader",
+    run: (editor) => {
+      editor.chain().focus().toggleHeaderRow().run();
     },
   },
   {

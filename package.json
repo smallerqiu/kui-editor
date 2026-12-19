@@ -10,9 +10,14 @@
     "typecheck": "pnpm -r run typecheck",
     "test": "vitest run",
     "format": "prettier --write .",
-    "verify": "pnpm build && pnpm typecheck && pnpm test"
+    "verify": "pnpm build && pnpm typecheck && pnpm test && pnpm size",
+    "changeset": "changeset",
+    "version-packages": "changeset version && pnpm install --lockfile-only",
+    "release": "pnpm build && changeset publish",
+    "size": "node scripts/check-size.mjs"
   },
   "devDependencies": {
+    "@changesets/cli": "^3.2.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^22.15.0",

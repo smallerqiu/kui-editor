@@ -1,5 +1,6 @@
 import type { EditorLocale } from "./types";
 import type { Editor } from "./types";
+import { getColorState, type ColorPanelKind } from "./colors";
 import { insertTable } from "./table";
 
 export type ToolbarItemName =
@@ -10,6 +11,8 @@ export type ToolbarItemName =
   | "underline"
   | "strike"
   | "code"
+  | "textColor"
+  | "backgroundColor"
   | "codeBlock"
   | "heading1"
   | "heading2"
@@ -17,24 +20,36 @@ export type ToolbarItemName =
   | "blockquote"
   | "bulletList"
   | "orderedList"
+  | "taskList"
+  | "outdent"
+  | "indent"
+  | "alignLeft"
+  | "alignCenter"
+  | "alignRight"
+  | "alignJustify"
+  | "horizontalRule"
   | "link"
   | "unlink"
   | "image"
   | "table"
+  | "ai"
   | "fullscreen"
   | "clearFormat";
 
 export type ToolbarGroupName =
   | "history"
   | "mark"
+  | "color"
   | "block"
   | "heading"
   | "list"
+  | "align"
   | "link"
   | "insert"
   | "table"
-  | "view"
-  | "clear";
+  | "clear"
+  | "ai"
+  | "view";
 
 export type ToolbarIconName =
   | "Undo"
@@ -51,10 +66,21 @@ export type ToolbarIconName =
   | "Quote"
   | "List"
   | "ListOrdered"
+  | "ListChecks"
+  | "ListIndentDecrease"
+  | "ListIndentIncrease"
+  | "TextAlignStart"
+  | "TextAlignCenter"
+  | "TextAlignEnd"
+  | "TextAlignJustify"
+  | "Minus"
+  | "Palette"
+  | "Highlighter"
   | "Link"
   | "Unlink"
   | "Image"
   | "Table"
+  | "Sparkles"
   | "Maximize"
   | "Minimize"
   | "RemoveFormatting";
@@ -65,6 +91,7 @@ export type ToolbarLabelKey = Exclude<
   | "placeholder"
   | "characters"
   | "toolbar"
+  | "defaultColor"
   | "linkPanel"
   | "linkUrl"
   | "linkText"
@@ -73,15 +100,67 @@ export type ToolbarLabelKey = Exclude<
   | "linkApply"
   | "linkRemove"
   | "linkCancel"
+  | "imageBar"
+  | "imageWidth"
+  | "imageResetWidth"
+  | "imageAlt"
+  | "imageAltPlaceholder"
+  | "imageCaption"
+  | "imageCaptionPlaceholder"
+  | "imageDelete"
   | "tableBar"
+  | "tableAddRowBefore"
   | "tableAddRow"
+  | "tableAddColumnBefore"
   | "tableAddColumn"
   | "tableDeleteRow"
   | "tableDeleteColumn"
+  | "tableMergeCells"
+  | "tableSplitCell"
+  | "tableToggleHeader"
   | "tableDelete"
   | "codeBar"
   | "codeLanguage"
+  | "copyCode"
+  | "codeCopied"
+  | "copyFailed"
+  | "uploading"
+  | "uploadFailed"
+  | "uploadCancel"
+  | "uploadRetry"
+  | "uploadRemove"
+  | "aiPanel"
+  | "aiPrompt"
+  | "aiPromptPlaceholder"
+  | "aiPromptDefault"
+  | "aiContinuePrompt"
+  | "aiGenerate"
+  | "aiCancel"
+  | "aiLoading"
+  | "aiFailed"
 >;
+
+/**
+ * Caller-supplied toolbar item. `toolbar` accepts built-in names and these objects in any
+ * order. Adjacent items with the same `group` are rendered in one group.
+ */
+export interface CustomToolbarItem {
+  /** Unique name used for `data-item` and as the key. */
+  name: string;
+  /** Localized button label, also used as title / aria-label. */
+  label: string;
+  /** Built-in icon name to reuse when no `svgPath` is given. */
+  icon?: ToolbarIconName;
+  /** Inline SVG path data rendered in a 24x24 viewBox (passed to kui Button as `icon`). */
+  svgPath?: string | readonly string[];
+  /** Group key for separators; defaults to `"custom"`. */
+  group?: string;
+  run: (editor: Editor, context: ToolbarContext) => void;
+  isActive?: (editor: Editor, context?: ToolbarViewContext) => boolean;
+  isDisabled?: (editor: Editor, context?: ToolbarViewContext) => boolean;
+}
+
+export type ToolbarEntry = ToolbarItemName | CustomToolbarItem;
 
 export interface ToolbarContext {
   /**
@@ -100,6 +179,10 @@ export interface ToolbarContext {
    * Shells toggle their fullscreen flag and sync the root class / body scroll lock via `applyFullscreen`.
    */
   toggleFullscreen: () => void;
+  /** Called by `textColor` / `backgroundColor` items; shells open their palette panel. */
+  openPalette?: (kind: ColorPanelKind, editor: Editor) => void;
+  /** Called by the `ai` item; shells open the AI writing panel. */
+  requestAI?: (editor: Editor) => void;
 }
 
 /** View state that lives in the shell rather than in the ProseMirror document. */
@@ -108,21 +191,26 @@ export interface ToolbarViewContext {
 }
 
 export interface ToolbarItemDescriptor {
-  name: ToolbarItemName;
-  group: ToolbarGroupName;
-  icon: ToolbarIconName;
+  name: string;
+  group: string;
+  icon?: ToolbarIconName;
+  svgPath?: string | readonly string[];
   /** Icon shown while the item is active (for example `Minimize` instead of `Maximize`). */
   activeIcon?: ToolbarIconName;
-  labelKey: ToolbarLabelKey;
+  labelKey?: ToolbarLabelKey;
+  /** Literal label for custom items (built-in items use `labelKey`). */
+  label?: string;
   /** Label shown while the item is active (for example "Exit fullscreen"). */
   activeLabelKey?: ToolbarLabelKey;
+  /** Marks caller-supplied items so shells can hand them to a custom renderer. */
+  custom?: boolean;
   run: (editor: Editor, ctx: ToolbarContext) => void;
   isActive?: (editor: Editor, context?: ToolbarViewContext) => boolean;
-  isDisabled?: (editor: Editor) => boolean;
+  isDisabled?: (editor: Editor, context?: ToolbarViewContext) => boolean;
 }
 
 export interface ToolbarGroup {
-  name: ToolbarGroupName;
+  name: string;
   items: ToolbarItemDescriptor[];
 }
 
@@ -174,6 +262,35 @@ const headingItem = (level: 1 | 2 | 3): ToolbarItemDescriptor => ({
   isActive: (editor) => editor.isActive("heading", { level }),
 });
 
+function currentTextAlign(editor: Editor): string | null {
+  const attrs = editor.isActive("heading")
+    ? editor.getAttributes("heading")
+    : editor.getAttributes("paragraph");
+  return typeof attrs.textAlign === "string" ? attrs.textAlign : null;
+}
+
+const alignItem = (
+  name: Extract<ToolbarItemName, "alignLeft" | "alignCenter" | "alignRight" | "alignJustify">,
+  alignment: "left" | "center" | "right" | "justify",
+  icon: ToolbarIconName,
+): ToolbarItemDescriptor => ({
+  name,
+  group: "align",
+  icon,
+  labelKey: name,
+  run: (editor) => {
+    editor.chain().focus().setTextAlign(alignment).run();
+  },
+  isActive: (editor) => {
+    const current = currentTextAlign(editor);
+    return alignment === "left" ? current === null || current === "left" : current === alignment;
+  },
+  isDisabled: (editor) => {
+    if (editor.isActive("codeBlock")) return true;
+    return !editor.can().chain().focus().setTextAlign(alignment).run();
+  },
+});
+
 export const toolbarItems: Record<ToolbarItemName, ToolbarItemDescriptor> = {
   undo: {
     name: "undo",
@@ -200,6 +317,26 @@ export const toolbarItems: Record<ToolbarItemName, ToolbarItemDescriptor> = {
   underline: markItem("underline", "Underline"),
   strike: markItem("strike", "Strikethrough"),
   code: markItem("code", "Code"),
+  textColor: {
+    name: "textColor",
+    group: "color",
+    icon: "Palette",
+    labelKey: "textColor",
+    run: (editor, ctx) => {
+      ctx.openPalette?.("text", editor);
+    },
+    isActive: (editor) => !!getColorState(editor).text,
+  },
+  backgroundColor: {
+    name: "backgroundColor",
+    group: "color",
+    icon: "Highlighter",
+    labelKey: "backgroundColor",
+    run: (editor, ctx) => {
+      ctx.openPalette?.("background", editor);
+    },
+    isActive: (editor) => !!getColorState(editor).background,
+  },
   codeBlock: {
     name: "codeBlock",
     group: "block",
@@ -243,6 +380,49 @@ export const toolbarItems: Record<ToolbarItemName, ToolbarItemDescriptor> = {
     },
     isActive: (editor) => editor.isActive("orderedList"),
   },
+  taskList: {
+    name: "taskList",
+    group: "list",
+    icon: "ListChecks",
+    labelKey: "taskList",
+    run: (editor) => {
+      editor.chain().focus().toggleTaskList().run();
+    },
+    isActive: (editor) => editor.isActive("taskList"),
+  },
+  outdent: {
+    name: "outdent",
+    group: "list",
+    icon: "ListIndentDecrease",
+    labelKey: "outdent",
+    run: (editor) => {
+      editor.chain().focus().outdent().run();
+    },
+    isDisabled: (editor) => !editor.can().chain().focus().outdent().run(),
+  },
+  indent: {
+    name: "indent",
+    group: "list",
+    icon: "ListIndentIncrease",
+    labelKey: "indent",
+    run: (editor) => {
+      editor.chain().focus().indent().run();
+    },
+    isDisabled: (editor) => !editor.can().chain().focus().indent().run(),
+  },
+  alignLeft: alignItem("alignLeft", "left", "TextAlignStart"),
+  alignCenter: alignItem("alignCenter", "center", "TextAlignCenter"),
+  alignRight: alignItem("alignRight", "right", "TextAlignEnd"),
+  alignJustify: alignItem("alignJustify", "justify", "TextAlignJustify"),
+  horizontalRule: {
+    name: "horizontalRule",
+    group: "insert",
+    icon: "Minus",
+    labelKey: "horizontalRule",
+    run: (editor) => {
+      editor.chain().focus().setHorizontalRule().run();
+    },
+  },
   link: {
     name: "link",
     group: "link",
@@ -281,6 +461,15 @@ export const toolbarItems: Record<ToolbarItemName, ToolbarItemDescriptor> = {
     isActive: (editor) => editor.isActive("table"),
     isDisabled: (editor) => editor.isActive("table"),
   },
+  ai: {
+    name: "ai",
+    group: "ai",
+    icon: "Sparkles",
+    labelKey: "aiWrite",
+    run: (editor, ctx) => {
+      ctx.requestAI?.(editor);
+    },
+  },
   fullscreen: {
     name: "fullscreen",
     group: "view",
@@ -313,16 +502,26 @@ export const DEFAULT_TOOLBAR: ToolbarItemName[] = [
   "underline",
   "strike",
   "code",
-  "codeBlock",
+  "textColor",
+  "backgroundColor",
   "heading1",
   "heading2",
   "heading3",
   "blockquote",
   "bulletList",
   "orderedList",
+  "taskList",
+  "outdent",
+  "indent",
+  "alignLeft",
+  "alignCenter",
+  "alignRight",
+  "alignJustify",
+  "codeBlock",
   "link",
   "unlink",
   "image",
+  "horizontalRule",
   "table",
   "clearFormat",
   "fullscreen",
@@ -330,25 +529,51 @@ export const DEFAULT_TOOLBAR: ToolbarItemName[] = [
 
 /**
  * Toolbar layout used when the `toolbar` prop is not set.
- * The image button only appears automatically when an upload adapter is configured,
- * so editors without uploads keep the original layout (and default layout tests).
+ * The image button only appears automatically when an upload adapter is configured and the
+ * AI button only when an AI adapter is configured, so editors without them keep a smaller layout.
  */
-export function getDefaultToolbar(options: { imageUpload?: boolean } = {}): ToolbarItemName[] {
-  if (options.imageUpload) return [...DEFAULT_TOOLBAR];
-  return DEFAULT_TOOLBAR.filter((name) => name !== "image");
+export function getDefaultToolbar(options: { imageUpload?: boolean; ai?: boolean } = {}): ToolbarItemName[] {
+  const items = [...DEFAULT_TOOLBAR];
+  const withoutImage = options.imageUpload ? items : items.filter((name) => name !== "image");
+  if (!options.ai) return withoutImage;
+  const fullscreenIndex = withoutImage.indexOf("fullscreen");
+  const next = [...withoutImage];
+  next.splice(fullscreenIndex === -1 ? next.length : fullscreenIndex, 0, "ai");
+  return next;
+}
+
+function customDescriptor(item: CustomToolbarItem): ToolbarItemDescriptor {
+  return {
+    name: item.name,
+    group: item.group ?? "custom",
+    icon: item.icon,
+    svgPath: item.svgPath,
+    label: item.label,
+    custom: true,
+    run: item.run,
+    isActive: item.isActive,
+    isDisabled: item.isDisabled,
+  };
+}
+
+function isCustomToolbarItem(entry: ToolbarEntry): entry is CustomToolbarItem {
+  return typeof entry !== "string";
 }
 
 /**
  * Turn a toolbar item list into consecutive groups (a separator is drawn between groups).
- * Passing `false` or an empty array hides the toolbar.
+ * Built-in names and custom item objects can be mixed; passing `false` or an empty array
+ * hides the toolbar.
  */
 export function resolveToolbar(
-  items: ToolbarItemName[] | false | undefined = DEFAULT_TOOLBAR,
+  items: ToolbarEntry[] | false | undefined = DEFAULT_TOOLBAR,
 ): ToolbarGroup[] {
   if (items === false) return [];
   const groups: ToolbarGroup[] = [];
-  for (const name of items) {
-    const descriptor = toolbarItems[name];
+  for (const entry of items) {
+    const descriptor = isCustomToolbarItem(entry)
+      ? customDescriptor(entry)
+      : toolbarItems[entry as ToolbarItemName];
     if (!descriptor) continue;
     const last = groups[groups.length - 1];
     if (last && last.name === descriptor.group) {
@@ -367,6 +592,6 @@ export function getToolbarItemState(
 ): ToolbarItemState {
   return {
     active: descriptor.isActive ? descriptor.isActive(editor, context) : false,
-    disabled: descriptor.isDisabled ? descriptor.isDisabled(editor) : false,
+    disabled: descriptor.isDisabled ? descriptor.isDisabled(editor, context) : false,
   };
 }

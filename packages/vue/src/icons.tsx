@@ -7,18 +7,29 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  Highlighter,
   Image as ImageIcon,
   Italic,
   Link,
   List,
+  ListChecks,
+  ListIndentDecrease,
+  ListIndentIncrease,
   ListOrdered,
   Maximize,
   Minimize,
+  Minus,
+  Palette,
   Quote,
   Redo,
   RemoveFormatting,
+  Sparkles,
   Strikethrough,
   Table,
+  TextAlignCenter,
+  TextAlignEnd,
+  TextAlignJustify,
+  TextAlignStart,
   Underline,
   Undo,
   Unlink,
@@ -40,10 +51,21 @@ const iconMap: Record<ToolbarIconName, SVGPathItem[]> = {
   Quote,
   List,
   ListOrdered,
+  ListChecks,
+  ListIndentDecrease,
+  ListIndentIncrease,
+  TextAlignStart,
+  TextAlignCenter,
+  TextAlignEnd,
+  TextAlignJustify,
+  Minus,
+  Palette,
+  Highlighter,
   Link,
   Unlink,
   Image: ImageIcon,
   Table,
+  Sparkles,
   Maximize,
   Minimize,
   RemoveFormatting,
@@ -64,8 +86,22 @@ const parseIconStyle = (value: string): CSSProperties => {
   return result as CSSProperties;
 };
 
-export function ToolbarIcon(props: { name: ToolbarIconName }) {
-  const paths = iconMap[props.name] ?? [];
+/** Resolve the SVG path data for a toolbar icon (custom `svgPath` wins over the name lookup). */
+export function resolveToolbarIconPaths(
+  name?: ToolbarIconName,
+  svgPath?: string | readonly string[],
+): SVGPathItem[] {
+  if (svgPath) {
+    return (Array.isArray(svgPath) ? svgPath : [svgPath]).map((d) => ({ d }) as SVGPathItem);
+  }
+  return (name ? iconMap[name] : undefined) ?? [];
+}
+
+export function ToolbarIcon(props: {
+  name?: ToolbarIconName;
+  svgPath?: string | readonly string[];
+}) {
+  const paths = resolveToolbarIconPaths(props.name, props.svgPath);
   return (
     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
       {paths.map((item, index) => (

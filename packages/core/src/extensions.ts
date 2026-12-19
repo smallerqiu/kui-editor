@@ -1,12 +1,20 @@
 import type { Extensions } from "@tiptap/core";
+import { Color } from "@tiptap/extension-color";
+import { TaskItem, TaskList } from "@tiptap/extension-list";
+import { TextAlign } from "@tiptap/extension-text-align";
+import { BackgroundColor, TextStyle } from "@tiptap/extension-text-style";
 import StarterKit from "@tiptap/starter-kit";
-import Image from "@tiptap/extension-image";
 import { TableKit } from "@tiptap/extension-table";
 import { CharacterCount, Placeholder } from "@tiptap/extensions";
 import { CodeHighlight } from "./code-highlight";
 import type { EditorHighlighter } from "./highlight";
+import { EditorImage, ImageUploadPlaceholder } from "./image";
 import { MarkdownUnderline } from "./markdown-shortcuts";
 import { PasteClean } from "./paste-clean";
+import { Indent, TEXT_ALIGNMENTS } from "./formatting";
+import { createCollabExtensions, type EditorCollabOptions } from "./collab";
+import { createMentionExtension, type EditorMentionOptions } from "./mention";
+import type { EditorMentionPopupRenderer } from "./ui";
 
 // Re-export the extension option types so the `@tiptap/core` command augmentation
 // (undo/redo, characterCount storage, ...) is loaded in every consumer project.
@@ -26,6 +34,8 @@ export type {
   TableOptions,
   TableRowOptions,
 } from "@tiptap/extension-table";
+export type { TaskItemOptions, TaskListOptions } from "@tiptap/extension-list";
+export type { TextAlignOptions } from "@tiptap/extension-text-align";
 
 export interface EditorPresetOptions {
   /** Placeholder text shown while the document is empty. */
@@ -43,16 +53,27 @@ export interface EditorPresetOptions {
   markdownShortcuts?: boolean;
   /** Sanitize external HTML pastes through `cleanPastedHTML`. Defaults to true. */
   pasteClean?: boolean;
+  /** Extra TipTap extensions appended after the built-in preset (custom nodes / marks / plugins). */
+  extensions?: Extensions;
+  /** Enable real-time collaboration through Yjs; disables the built-in undo/redo extension. */
+  collab?: EditorCollabOptions;
+  /** Enable @mention suggestions with a popup fed by `items(query)`. */
+  mention?: EditorMentionOptions;
+  /** Shell renderer for the @mention suggestion items (shells pass kui Button). */
+  renderMentionPopup?: EditorMentionPopupRenderer;
 }
 
 /**
- * The single extension list used by both the Vue and React shells.
+ * The single extension list used by the Vue and React shells.
  * StarterKit v3 already bundles bold, italic, underline, strike, code, heading, link,
- * blockquote, lists, code block, horizontal rule and undo/redo.
+ * blockquote, lists, code block, horizontal rule and undo/redo (unless collaboration is on).
+ * Formatting additions: TextAlign (paragraph/heading), Indent (data-indent + list nesting),
+ * TextStyle + Color + BackgroundColor (inline text color / highlight), TaskList/TaskItem.
  * CodeHighlight paints syntax colors on code blocks as decorations (schema unchanged).
  * MarkdownUnderline adds the `++text++` underline shortcut (StarterKit has no underline rule).
- * Image is added explicitly (block-level, `<img src alt title>`), with base64 sources disabled.
- * TableKit adds table/tableRow/tableHeader/tableCell (fixed layout, no drag handles).
+ * EditorImage wraps TipTap's image with align/width/caption; plain images stay `<img>`.
+ * ImageUploadPlaceholder renders transient upload progress cards as widget decorations.
+ * TableKit adds table/tableRow/tableHeader/tableCell with resizable columns and merge/split.
  * PasteClean rebuilds external HTML pastes into the schema-supported subset.
  */
 export function createEditorExtensions(options: EditorPresetOptions = {}): Extensions {
@@ -62,9 +83,13 @@ export function createEditorExtensions(options: EditorPresetOptions = {}): Exten
     highlighter,
     markdownShortcuts = true,
     pasteClean = true,
+    extensions,
+    collab,
+    mention,
+    renderMentionPopup,
   } = options;
 
-  return [
+  const preset: Extensions = [
     StarterKit.configure({
       heading: { levels: [1, 2, 3] },
       link: {
@@ -73,14 +98,26 @@ export function createEditorExtensions(options: EditorPresetOptions = {}): Exten
         linkOnPaste: true,
         markdownLinks: markdownShortcuts,
       },
+      ...(collab ? { undoRedo: false } : {}),
     }),
-    Image.configure({
+    TextStyle,
+    Color,
+    BackgroundColor,
+    TextAlign.configure({
+      types: ["heading", "paragraph"],
+      alignments: [...TEXT_ALIGNMENTS],
+    }),
+    Indent,
+    TaskList,
+    TaskItem.configure({ nested: true }),
+    EditorImage.configure({
       inline: false,
       allowBase64: false,
     }),
+    ImageUploadPlaceholder,
     TableKit.configure({
       table: {
-        resizable: false,
+        resizable: true,
         HTMLAttributes: { class: "k-editor-table" },
       },
     }),
@@ -94,5 +131,12 @@ export function createEditorExtensions(options: EditorPresetOptions = {}): Exten
     CodeHighlight.configure({ highlighter }),
     ...(markdownShortcuts ? [MarkdownUnderline] : []),
     PasteClean.configure({ clean: pasteClean }),
+    ...(mention ? createMentionExtension(mention, { renderPopup: renderMentionPopup }) : []),
+  ];
+
+  return [
+    ...preset,
+    ...(collab ? createCollabExtensions(collab) : []),
+    ...(extensions ?? []),
   ];
 }
