@@ -1,6 +1,6 @@
 {
   "name": "@kui-editor/vue",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "KEditor rich text editor component for Vue 3, built on @kui-editor/core.",
   "type": "module",
   "license": "MIT",
