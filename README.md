@@ -75,7 +75,7 @@ pnpm add react-kui @kui-editor/react  # React
 | 名称                                            | 类型                                                             | 默认值          | 说明                                                                                                                          |
 | ----------------------------------------------- | ---------------------------------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | `v-model` (Vue) / `value` (React)               | `string \| JSONContent`                                          | —               | 受控值，格式由 `format` 决定                                                                                                  |
-| `defaultValue`                                  | `string \| JSONContent`                                          | —               | 非受控初始内容                                                                                                                |
+| `value` (Vue)                                  | `string \| JSONContent`                                          | —               | 非受控初始内容                                                                                                                |
 | `format`                                        | `"html" \| "json"`                                               | `"html"`        | 值格式；两份输出始终同时可得（见 `onChange` payload）                                                                         |
 | `placeholder`                                   | `string`                                                         | locale 默认文案 | 空文档占位提示                                                                                                                |
 | `readOnly`                                      | `boolean`                                                        | `false`         | 只读：隐藏工具栏，内容不可编辑                                                                                                |
@@ -103,7 +103,7 @@ pnpm add react-kui @kui-editor/react  # React
 | `onFocus` / `onBlur` / `onReady`                | 事件或回调                                                       | —               | 与 kui 现有事件约定一致                                                                                                       |
 | `immediatelyRender`                             | `boolean`                                                        | 浏览器 `true`   | React 仅此一家：SSR（Next.js）传 `false`                                                                                      |
 
-Vue 额外支持 `v-model` 与 `@update:modelValue`；React 的值组件遵循 `MIGRATION_CHECKLIST.md` 约定（`value` / `defaultValue` / `onChange`，受控与非受控都要覆盖测试）。
+Vue 同时传入 `v-model` 和 `value` 时，优先使用 `v-model`。
 
 ### 工具栏项 `ToolbarEntry`
 

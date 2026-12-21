@@ -21,7 +21,7 @@ const cleanups: Array<() => void> = [];
 
 const renderEditor = (props: Record<string, unknown> = {}) => {
   const ref = createRef<KEditorHandle>();
-  const utils = render(<KEditor ref={ref} defaultValue="<p>hello</p>" {...props} />);
+  const utils = render(<KEditor ref={ref} value="<p>hello</p>" {...props} />);
   cleanups.push(utils.unmount);
   return { ref, ...utils };
 };
@@ -71,7 +71,7 @@ describe("KEditor (React)", () => {
 
   it("supports json format and exposes imperative methods", () => {
     const onChange = vi.fn();
-    const { ref } = renderEditor({ format: "json", defaultValue: "<p>json</p>", onChange });
+    const { ref } = renderEditor({ format: "json", value: "<p>json</p>", onChange });
     expect(ref.current?.getJSON()).toMatchObject({ type: "doc" });
 
     act(() => {
@@ -110,22 +110,22 @@ describe("KEditor link panel (React)", () => {
 
   const field = (name: "链接地址" | "链接文字") => screen.getByLabelText(name) as HTMLInputElement;
 
-  it("opens from the toolbar with selected text and applies a normalized link", () => {
+  it("opens from the toolbar with selected text and applies a normalized link", async () => {
     const onChange = vi.fn();
-    const { ref } = renderEditor({ defaultValue: "<p>hello</p>", onChange });
+    const { ref } = renderEditor({ value: "<p>hello</p>", onChange });
     act(() => {
       ref.current?.editor?.commands.setTextSelection({ from: 1, to: 6 });
     });
 
     openPanel();
-    const dialog = screen.getByRole("dialog", { name: "编辑链接" });
+    const dialog = await screen.findByRole("dialog", { name: "编辑链接" });
     expect(dialog).toBeDefined();
     expect(field("链接地址").value).toBe("");
     expect(field("链接文字").value).toBe("hello");
-    expect(document.activeElement).toBe(field("链接地址"));
+    await waitFor(()=>expect(document.activeElement).toBe(field("链接地址")));
 
     fireEvent.change(field("链接地址"), { target: { value: "example.com" } });
-    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确定" }));
 
     expect(ref.current?.getHTML()).toMatch(/<a[^>]*href="https:\/\/example\.com"[^>]*>hello<\/a>/);
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -133,7 +133,7 @@ describe("KEditor link panel (React)", () => {
   });
 
   it("submits with Enter and cancels with Escape", () => {
-    const { ref } = renderEditor({ defaultValue: "<p>hello</p>" });
+    const { ref } = renderEditor({ value: "<p>hello</p>" });
     act(() => {
       ref.current?.editor?.commands.setTextSelection({ from: 1, to: 6 });
     });
@@ -154,9 +154,9 @@ describe("KEditor link panel (React)", () => {
     expect(ref.current?.getHTML()).toContain('href="https://k-ui.cn"');
   });
 
-  it("edits an existing link in place and removes it from the panel", () => {
+  it("edits an existing link in place and removes it from the panel", async () => {
     const { ref } = renderEditor({
-      defaultValue: '<p>before <a href="https://old.test">old</a> after</p>',
+      value: '<p>before <a href="https://old.test">old</a> after</p>',
     });
     act(() => {
       ref.current?.editor?.commands.setTextSelection(9);
@@ -168,7 +168,7 @@ describe("KEditor link panel (React)", () => {
 
     fireEvent.change(field("链接文字"), { target: { value: "new text" } });
     fireEvent.change(field("链接地址"), { target: { value: "new.test" } });
-    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确定" }));
     expect(ref.current?.getText()).toBe("before new text after");
     expect(ref.current?.getHTML()).toContain('href="https://new.test"');
     expect(ref.current?.getHTML().match(/<a /g)).toHaveLength(1);
@@ -177,13 +177,13 @@ describe("KEditor link panel (React)", () => {
       ref.current?.editor?.commands.setTextSelection(9);
     });
     openPanel();
-    fireEvent.click(screen.getByRole("button", { name: "移除链接" }));
+    fireEvent.click(await screen.findByRole("button", { name: "移除链接" }));
     expect(ref.current?.getHTML()).toBe("<p>before new text after</p>");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("inserts a new link at a collapsed cursor", () => {
-    const { ref } = renderEditor({ defaultValue: "<p>hello</p>" });
+  it("inserts a new link at a collapsed cursor", async () => {
+    const { ref } = renderEditor({ value: "<p>hello</p>" });
     act(() => {
       ref.current?.editor?.commands.setTextSelection(6);
     });
@@ -192,39 +192,39 @@ describe("KEditor link panel (React)", () => {
     expect(field("链接文字").value).toBe("");
     fireEvent.change(field("链接地址"), { target: { value: "k-ui.cn" } });
     fireEvent.change(field("链接文字"), { target: { value: "KUI" } });
-    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确定" }));
 
     expect(ref.current?.getHTML()).toMatch(/<a[^>]*href="https:\/\/k-ui\.cn"[^>]*>KUI<\/a>/);
     expect(ref.current?.getText()).toBe("helloKUI");
   });
 
-  it("keeps the panel open for unsafe hrefs and toggles on the toolbar button", () => {
-    const { ref } = renderEditor({ defaultValue: "<p>hello</p>" });
+  it("keeps the panel open for unsafe hrefs and toggles on the toolbar button", async () => {
+    const { ref } = renderEditor({ value: "<p>hello</p>" });
     act(() => {
       ref.current?.editor?.commands.setTextSelection({ from: 1, to: 6 });
     });
 
     openPanel();
     fireEvent.change(field("链接地址"), { target: { value: "javascript:alert(1)" } });
-    fireEvent.click(screen.getByRole("button", { name: "确定" }));
-    expect(screen.getByRole("dialog")).toBeDefined();
+    fireEvent.click(await screen.findByRole("button", { name: "确定" }));
+    expect(await screen.findByRole("dialog")).toBeDefined();
     expect(ref.current?.getHTML()).toBe("<p>hello</p>");
 
     openPanel();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("closes when clicking outside the panel", () => {
-    const { container } = renderEditor({ defaultValue: "<p>hello</p>" });
+  it("closes when clicking outside the panel", async () => {
+    const { container } = renderEditor({ value: "<p>hello</p>" });
     openPanel();
-    expect(screen.getByRole("dialog")).toBeDefined();
+    expect(await screen.findByRole("dialog")).toBeDefined();
     fireEvent.mouseDown(container.querySelector(".k-editor-content")!);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("lets requestLink replace the built-in panel", () => {
     const requestLink = vi.fn();
-    const { ref } = renderEditor({ defaultValue: "<p>hello</p>", requestLink });
+    const { ref } = renderEditor({ value: "<p>hello</p>", requestLink });
     act(() => {
       ref.current?.editor?.commands.setTextSelection({ from: 1, to: 6 });
     });
@@ -242,7 +242,7 @@ describe("KEditor React 19 regressions", () => {
     const onChange = vi.fn();
     const { container, unmount } = render(
       <StrictMode>
-        <KEditor ref={ref} defaultValue="<p>hello</p>" onChange={onChange} />
+        <KEditor ref={ref} value="<p>hello</p>" onChange={onChange} />
       </StrictMode>,
     );
     cleanups.push(unmount);
@@ -258,7 +258,7 @@ describe("KEditor React 19 regressions", () => {
   });
 
   it("renders to string with immediatelyRender=false for SSR", () => {
-    const html = renderToString(<KEditor immediatelyRender={false} defaultValue="<p>ssr</p>" />);
+    const html = renderToString(<KEditor immediatelyRender={false} value="<p>ssr</p>" />);
     expect(html).toContain("k-editor");
     expect(html).not.toContain("ProseMirror");
   });
@@ -269,7 +269,7 @@ describe("KEditor image upload (React)", () => {
     new File([new Uint8Array(size)], name, { type });
 
   it("does not show the image item when upload is not configured", () => {
-    const { container } = renderEditor({ defaultValue: "<p>hello</p>" });
+    const { container } = renderEditor({ value: "<p>hello</p>" });
     expect(screen.queryByRole("button", { name: "图片" })).toBeNull();
     expect(container.querySelectorAll(".k-editor-toolbar-group")).toHaveLength(12);
     expect(container.querySelector(".k-editor-file-upload")).toBeNull();
@@ -277,7 +277,7 @@ describe("KEditor image upload (React)", () => {
 
   it("shows the image item and a hidden file input when upload is configured", () => {
     const { container } = renderEditor({
-      defaultValue: "<p>hello</p>",
+      value: "<p>hello</p>",
       upload: async () => "https://cdn.test/a.png",
     });
     expect(screen.getByRole("button", { name: "图片" })).toBeDefined();
@@ -289,7 +289,7 @@ describe("KEditor image upload (React)", () => {
 
   it("passes accept and multiple through to the file input", () => {
     const { container } = renderEditor({
-      defaultValue: "<p>hello</p>",
+      value: "<p>hello</p>",
       upload: async () => "https://cdn.test/a.png",
       accept: ".png,.webp",
       maxSize: 10,
@@ -305,7 +305,7 @@ describe("KEditor image upload (React)", () => {
       return "https://cdn.test/shot.png";
     });
     const { ref, container } = renderEditor({
-      defaultValue: "<p>hello</p>",
+      value: "<p>hello</p>",
       upload,
     });
     act(() => {
@@ -334,7 +334,7 @@ describe("KEditor image upload (React)", () => {
     const onUploadError = vi.fn();
     const upload = vi.fn(async () => "https://cdn.test/nope.png");
     const { ref, container } = renderEditor({
-      defaultValue: "<p>hello</p>",
+      value: "<p>hello</p>",
       upload,
       onUploadError,
     });
@@ -354,7 +354,7 @@ describe("KEditor image upload (React)", () => {
   it("uploads images pasted or dropped onto the editor", async () => {
     const upload = vi.fn(async (file: File) => `https://cdn.test/${file.name}`);
     const { ref, container } = renderEditor({
-      defaultValue: "<p>hello</p>",
+      value: "<p>hello</p>",
       upload,
     });
     act(() => {
@@ -385,7 +385,7 @@ describe("KEditor image upload (React)", () => {
   });
 
   it("disables an explicitly requested image item when upload is missing", () => {
-    renderEditor({ defaultValue: "<p>hello</p>", toolbar: ["bold", "image"] });
+    renderEditor({ value: "<p>hello</p>", toolbar: ["bold", "image"] });
     expect(screen.getByRole("button", { name: "图片" })).toHaveProperty("disabled", true);
   });
 });
@@ -403,7 +403,7 @@ describe("KEditor table (React)", () => {
 
   it("inserts a table from the toolbar and shows the contextual table bar", () => {
     const onChange = vi.fn();
-    const { ref } = renderEditor({ defaultValue: "<p>hello</p>", onChange });
+    const { ref } = renderEditor({ value: "<p>hello</p>", onChange });
     act(() => {
       ref.current?.editor?.commands.setTextSelection(6);
     });
@@ -434,7 +434,7 @@ describe("KEditor table (React)", () => {
   });
 
   it("runs row, column and table actions from the bar", () => {
-    const { ref } = renderEditor({ defaultValue: "<p>hello</p>" });
+    const { ref } = renderEditor({ value: "<p>hello</p>" });
     act(() => {
       ref.current?.editor?.commands.setTextSelection(6);
     });
@@ -462,7 +462,7 @@ describe("KEditor table (React)", () => {
 
   it("disables deleting the last row or column in a single-cell table", () => {
     const { ref } = renderEditor({
-      defaultValue:
+      value:
         '<table class="k-editor-table"><tbody><tr><td><p>only</p></td></tr></tbody></table>',
     });
     selectText(ref, "only");
@@ -476,7 +476,7 @@ describe("KEditor table (React)", () => {
   it("hides the table bar in read-only mode", () => {
     const { ref } = renderEditor({
       readOnly: true,
-      defaultValue:
+      value:
         '<table class="k-editor-table"><tbody><tr><td><p>only</p></td></tr></tbody></table>',
     });
     selectText(ref, "only");
@@ -498,7 +498,7 @@ describe("KEditor code block (React)", () => {
   it("renders highlighted tokens and lets the language bar change language", () => {
     const content = '<pre><code class="language-javascript">const answer = 42;</code></pre>';
     const onChange = vi.fn();
-    const { ref, container } = renderEditor({ defaultValue: content, onChange });
+    const { ref, container } = renderEditor({ value: content, onChange });
     expect(container.querySelector(".ProseMirror .k-editor-token-keyword")?.textContent).toBe(
       "const",
     );
@@ -537,7 +537,7 @@ describe("KEditor code block (React)", () => {
   });
 
   it("toggles a code block from the toolbar", () => {
-    const { ref } = renderEditor({ defaultValue: "<p>hello</p>" });
+    const { ref } = renderEditor({ value: "<p>hello</p>" });
     act(() => {
       ref.current?.editor?.commands.selectAll();
     });
@@ -553,21 +553,21 @@ describe("KEditor code block (React)", () => {
 
   it("hides the code bar in read-only and disabled states but keeps highlights", () => {
     const content = '<pre><code class="language-javascript">const a = 1;</code></pre>';
-    const readOnly = renderEditor({ defaultValue: content, readOnly: true });
+    const readOnly = renderEditor({ value: content, readOnly: true });
     selectText(readOnly.ref, "const a = 1;");
     expect(screen.queryByRole("toolbar", { name: "代码块设置" })).toBeNull();
     expect(
       readOnly.container.querySelector(".ProseMirror .k-editor-token-keyword")?.textContent,
     ).toBe("const");
 
-    const disabled = renderEditor({ defaultValue: content, disabled: true });
+    const disabled = renderEditor({ value: content, disabled: true });
     selectText(disabled.ref, "const a = 1;");
     expect(screen.queryByRole("toolbar", { name: "代码块设置" })).toBeNull();
   });
 
   it("supports custom highlighters and shows unknown languages as options", () => {
     const rust = renderEditor({
-      defaultValue: '<pre><code class="language-rust">fn main() {}</code></pre>',
+      value: '<pre><code class="language-rust">fn main() {}</code></pre>',
     });
     selectText(rust.ref, "fn main() {}");
     const select = screen.getByRole("combobox", { name: "语言" });
@@ -577,7 +577,7 @@ describe("KEditor code block (React)", () => {
     expect(items.at(-1)?.textContent?.trim()).toBe("rust");
 
     const custom = renderEditor({
-      defaultValue: '<pre><code class="language-javascript">hello</code></pre>',
+      value: '<pre><code class="language-javascript">hello</code></pre>',
       highlight: (code: string, language: string) =>
         language === "javascript"
           ? [{ text: code, type: "keyword" }]
@@ -664,7 +664,7 @@ describe("KEditor fullscreen and markdown shortcuts (React)", () => {
   });
 
   it("turns typed markdown into formatted content by default", () => {
-    const heading = renderEditor({ defaultValue: "<p></p>" });
+    const heading = renderEditor({ value: "<p></p>" });
     act(() => {
       heading.ref.current?.editor?.commands.setTextSelection(1);
     });
@@ -672,7 +672,7 @@ describe("KEditor fullscreen and markdown shortcuts (React)", () => {
     expect(heading.ref.current?.editor?.isActive("heading", { level: 3 })).toBe(true);
     expect(heading.ref.current?.getHTML()).toContain("Title");
 
-    const inline = renderEditor({ defaultValue: "<p></p>" });
+    const inline = renderEditor({ value: "<p></p>" });
     act(() => {
       inline.ref.current?.editor?.commands.setTextSelection(1);
     });
@@ -683,7 +683,7 @@ describe("KEditor fullscreen and markdown shortcuts (React)", () => {
     expect(html).toContain('href="https://k-ui.cn"');
     expect(html).toContain(">KUI</a>");
 
-    const content = renderEditor({ defaultValue: "<p></p>" });
+    const content = renderEditor({ value: "<p></p>" });
     act(() => {
       content.ref.current?.editor?.commands.setTextSelection(1);
     });
@@ -694,7 +694,7 @@ describe("KEditor fullscreen and markdown shortcuts (React)", () => {
   });
 
   it("keeps markdown literal when markdownShortcuts is false", () => {
-    const { ref } = renderEditor({ defaultValue: "<p></p>", markdownShortcuts: false });
+    const { ref } = renderEditor({ value: "<p></p>", markdownShortcuts: false });
     act(() => {
       ref.current?.editor?.commands.setTextSelection(1);
     });
@@ -708,7 +708,7 @@ describe("KEditor fullscreen and markdown shortcuts (React)", () => {
   });
 
   it("sanitizes external HTML pastes before parsing", () => {
-    const { container, ref } = renderEditor({ defaultValue: "<p></p>" });
+    const { container, ref } = renderEditor({ value: "<p></p>" });
     act(() => {
       ref.current?.editor?.commands.setTextSelection(1);
     });
@@ -726,7 +726,7 @@ describe("KEditor fullscreen and markdown shortcuts (React)", () => {
   });
 
   it("bypasses paste cleaning when pasteClean is false", () => {
-    const { ref } = renderEditor({ defaultValue: "<p></p>", pasteClean: false });
+    const { ref } = renderEditor({ value: "<p></p>", pasteClean: false });
     const raw = '<p onclick="x">Hi</p>';
     const transformed = ref.current?.editor?.view.someProp("transformPastedHTML", (handler) =>
       handler(raw, ref.current!.editor!.view),

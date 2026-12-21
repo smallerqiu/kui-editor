@@ -277,11 +277,12 @@ describe("KEditorHandle contract", () => {
       focus: () => editor.commands.focus(),
       blur: () => editor.commands.blur(),
       clear: () => editor.commands.clearContent(),
+      getMarkdown:()=>editor.getMarkdown(),
       getHTML: () => serializeContent(editor, "html"),
       getJSON: () => serializeContent(editor, "json"),
       getText: () => editor.getText(),
       getCharacterCount: () => getCharacterCount(editor),
-      setContent: (value: string | Record<string, unknown>, _format?: "html" | "json") => {
+      setContent: (value: string | Record<string, unknown>, _format?: "html" | "json" | "markdown") => {
         editor.commands.setContent(value, { emitUpdate: false });
       },
       isEmpty: () => editor.isEmpty,

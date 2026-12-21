@@ -1,3 +1,4 @@
+import { trackEditorRange } from "./async-range";
 import { Extension } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
@@ -214,8 +215,7 @@ export const EditorImage = Image.extend({
       },
       caption: {
         default: null,
-        parseHTML: (element) =>
-          figureOf(element)?.querySelector("figcaption")?.textContent ?? null,
+        parseHTML: (element) => figureOf(element)?.querySelector("figcaption")?.textContent ?? null,
       },
     };
   },
@@ -384,10 +384,13 @@ export const ImageUploadPlaceholder = Extension.create({
             let entries = prev.entries;
             if (tr.docChanged && entries.length > 0) {
               const mapping = tr.mapping;
-              entries = entries.map((entry) => ({
-                ...entry,
-                pos: clampPos(newState.doc, mapping.map(entry.pos, 1)),
-              }));
+              entries = entries.flatMap((entry) => {
+                const mapped = mapping.mapResult(entry.pos, 1);
+                return mapped.deletedAcross ||
+                  (mapped.deletedBefore && mapped.pos === newState.doc.content.size)
+                  ? []
+                  : [{ ...entry, pos: clampPos(newState.doc, mapped.pos) }];
+              });
             }
             const meta = tr.getMeta(uploadPlaceholderKey) as UploadPlaceholderMeta | undefined;
             if (meta) {
@@ -425,7 +428,14 @@ function resolveUploadLabels(input?: Partial<EditorUploadLabels>): EditorUploadL
   return { ...DEFAULT_UPLOAD_LABELS, ...input };
 }
 
+const activeUploads = new WeakMap<Editor, Set<UploadTask>>();
+export function cancelEditorUploads(editor: Editor) {
+  activeUploads.get(editor)?.forEach((task) => task.remove());
+}
+
 interface UploadTask {
+  watchPlaceholder: () => void;
+  release: () => void;
   id: string;
   index: number;
   file: File;
@@ -490,6 +500,7 @@ function createUploadTaskDom(
 }
 
 function cleanupUploadTask(task: UploadTask): void {
+  task.release();
   task.mount?.unmount();
   task.mount = null;
 }
@@ -544,16 +555,16 @@ export async function uploadImages(
   const list = Array.from(files).filter((file) => file.name !== ".DS_Store");
   const selected = options.multiple === false ? list.slice(0, 1) : list;
   const errors: EditorUploadError[] = [];
-  if (selected.length === 0) return { inserted: 0, errors };
+  if (editor.isDestroyed || !editor.isEditable || selected.length === 0)
+    return { inserted: 0, errors };
 
   const labels = resolveUploadLabels(options.labels);
   const startFrom = editor.state.selection.from;
-  const startTo = editor.state.selection.to;
+  const active = activeUploads.get(editor) ?? new Set<UploadTask>();
+  activeUploads.set(editor, active);
   const results: Array<EditorImageUploadResult | null> = selected.map(() => null);
   const supported =
-    !editor.isDestroyed &&
-    !!getUploadPlaceholderState(editor) &&
-    !!options.renderUploadPlaceholder;
+    !editor.isDestroyed && !!getUploadPlaceholderState(editor) && !!options.renderUploadPlaceholder;
   const basePos = supported ? placeholderInsertPos(editor, startFrom) : 0;
   const tasks: UploadTask[] = [];
 
@@ -576,13 +587,10 @@ export async function uploadImages(
     if (editor.isDestroyed) return false;
     const state = getUploadPlaceholderState(editor);
     const entry = state?.entries.find((item) => item.id === task.id);
-    if (!entry) {
-      editor
-        .chain()
-        .focus()
-        .insertContentAt(editor.state.doc.content.size, { type: "image", attrs })
-        .run();
-      return true;
+    if (!entry || !editor.isEditable) {
+      removeUploadPlaceholders(editor, [task.id]);
+      cleanupUploadTask(task);
+      return false;
     }
     const doc = editor.state.doc;
     const pos = clampPos(doc, entry.pos);
@@ -605,12 +613,7 @@ export async function uploadImages(
     }
     removeUploadPlaceholders(editor, [task.id]);
     cleanupUploadTask(task);
-    editor
-      .chain()
-      .focus()
-      .insertContentAt(editor.state.doc.content.size, { type: "image", attrs })
-      .run();
-    return true;
+    return false;
   };
 
   const failTask = (task: UploadTask, error: unknown): void => {
@@ -622,8 +625,8 @@ export async function uploadImages(
   };
 
   const runAttempt = async (task: UploadTask, isRetry: boolean): Promise<void> => {
-    if (editor.isDestroyed) {
-      settleInitial(task);
+    if (editor.isDestroyed || !editor.isEditable) {
+      task.remove();
       return;
     }
     task.state = "uploading";
@@ -643,6 +646,7 @@ export async function uploadImages(
         },
       });
       if (task.cancelled || task.controller.signal.aborted) return;
+      if (!editor.isEditable || editor.isDestroyed) return task.remove();
       const attrs = normalizeUploadedImage(uploaded);
       if (!attrs) {
         failTask(task, new Error("Upload handler resolved without a `src`"));
@@ -672,6 +676,7 @@ export async function uploadImages(
   };
 
   const removeTask = (task: UploadTask) => {
+    results[task.index] = null;
     task.cancelled = true;
     task.controller?.abort();
     removeUploadPlaceholders(editor, [task.id]);
@@ -708,16 +713,32 @@ export async function uploadImages(
       retry: () => retryTask(task),
       remove: () => removeTask(task),
       resolveInitial: () => {},
+      watchPlaceholder: () => editor.on("transaction", checkPlaceholder),
+      release: () => {
+        active.delete(task);
+        editor.off("destroy", destroy);
+        editor.off("transaction", checkPlaceholder);
+      },
     };
+    const destroy = () => {
+      task.cancelled = true;
+      task.controller?.abort();
+      cleanupUploadTask(task);
+      settleInitial(task);
+    };
+    const checkPlaceholder = ({ transaction }: { transaction: { docChanged: boolean } }) => {
+      if (!transaction.docChanged || task.done) return;
+      if (!getUploadPlaceholderState(editor)?.entries.some((entry) => entry.id === task.id)) {
+        destroy();
+      }
+    };
+    editor.on("destroy", destroy);
+    active.add(task);
     createUploadTaskDom(task, supported ? options.renderUploadPlaceholder : undefined);
     tasks.push(task);
   });
 
-  // A destroyed editor removes placeholder DOM; unmount the shell roots too.
-  if (typeof editor.on === "function") {
-    editor.on("destroy", () => tasks.forEach(cleanupUploadTask));
-  }
-
+  const tracked = trackEditorRange(editor);
   if (supported) {
     addUploadPlaceholders(
       editor,
@@ -725,34 +746,39 @@ export async function uploadImages(
     );
   }
 
-  const attempts = tasks.map((task) => {
-    const promise = runAttempt(task, false);
-    return promise;
-  });
-
-  // All initial attempts settled (success / failure / cancel). Retries triggered later are
-  // independent and insert themselves at their placeholder position.
-  await Promise.all(attempts);
-
+  if (supported) tasks.forEach((task) => task.watchPlaceholder());
+  await Promise.all(
+    tasks.map(
+      (task) =>
+        new Promise<void>((resolve) => {
+          task.resolveInitial = resolve;
+          if (task.settled) resolve();
+          else void runAttempt(task, false);
+        }),
+    ),
+  );
+  const range = tracked.read();
+  tracked.dispose();
   const images = results.filter((item): item is EditorImageUploadResult => item !== null);
-  if (images.length === 0 || editor.isDestroyed) {
-    return { inserted: 0, errors };
-  }
-
-  const docSize = editor.state.doc.content.size;
-  const from = Math.min(Math.max(0, startFrom), docSize);
-  const to = Math.min(Math.max(from, startTo), docSize);
-  editor
+  const finished = tasks.filter((task) => active.has(task) && (task.done || !supported || !range));
+  removeUploadPlaceholders(
+    editor,
+    finished.map((task) => task.id),
+  );
+  finished.forEach(cleanupUploadTask);
+  if (!range || !images.length) return { inserted: 0, errors };
+  const inserted = editor
     .chain()
-    .focus()
-    .insertContentAt({ from, to }, images.map((attrs) => ({ type: "image", attrs })))
+    .insertContentAt(
+      range,
+      images.map((attrs) => ({ type: "image", attrs })),
+      {
+        updateSelection:
+          editor.state.selection.from === range.from && editor.state.selection.to === range.to,
+      },
+    )
     .run();
-
-  const successIds = tasks.filter((task) => task.done).map((task) => task.id);
-  removeUploadPlaceholders(editor, successIds);
-  tasks.filter((task) => task.done).forEach(cleanupUploadTask);
-
-  return { inserted: images.length, errors };
+  return { inserted: inserted ? images.length : 0, errors };
 }
 
 const IMAGE_FILE_PATTERN = /\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|apng)$/i;

@@ -1,3 +1,4 @@
+if(typeof Range.prototype.getClientRects !== "function") Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
 import { mount } from "@vue/test-utils";
 import { createSSRApp, h, nextTick } from "vue";
 import { renderToString } from "vue/server-renderer";
@@ -40,7 +41,7 @@ describe("KEditor (Vue) new capabilities", () => {
     const change = wrapper.emitted("change");
     expect(change?.length).toBeGreaterThan(0);
     const payload = change?.at(-1)?.[1] as { html: string; schemaVersion: number; text: string };
-    expect(payload).toMatchObject({ html: "<p>next</p>", schemaVersion: 3, text: "next" });
+    expect(payload).toMatchObject({ html: "<p>next</p>", schemaVersion: 4, text: "next" });
   });
 
   it("renders custom toolbar items with labels, svg paths and handlers", async () => {
@@ -65,6 +66,30 @@ describe("KEditor (Vue) new capabilities", () => {
       requestImage: expect.any(Function),
       toggleFullscreen: expect.any(Function),
     });
+  });
+
+  it("switches color formats without applying a mark or closing the dialog", async () => {
+    const wrapper = mountEditor();
+    await flush();
+    const handle = wrapper.vm as unknown as KEditorHandle;
+    handle.editor?.commands.selectAll();
+    await flush();
+    await wrapper.find('button[data-item="textColor"]').trigger("click");
+    await wrapper.find(".k-color-picker-mode .k-select").trigger("click");
+    await flush();
+    const rgb = document.querySelectorAll<HTMLElement>(".k-select-dropdown .k-select-item")[1];
+    rgb.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    rgb.click();
+    await flush();
+    expect(wrapper.find(".k-color-picker-rgb").exists()).toBe(true);
+    expect(handle.getHTML()).toBe("<p>hello</p>");
+    expect(wrapper.emitted("change")).toBeUndefined();
+    await wrapper.find('.k-color-picker-presets span[aria-label="#cf222e"]').trigger("click");
+    await flush();
+    expect(handle.getHTML()).toContain("color: rgb(207, 34, 46)");
+    const count = wrapper.emitted("change")?.length;
+    await wrapper.setProps({ readOnly: true });
+    expect(wrapper.emitted("change")?.length).toBe(count);
   });
 
   it("opens the color palette, applies a swatch and clears it again", async () => {
@@ -141,9 +166,7 @@ describe("KEditor (Vue) new capabilities", () => {
     await wrapper.find('button[data-item="ai"]').trigger("click");
     const panel = wrapper.find(".k-editor-ai-panel");
     expect(panel.exists()).toBe(true);
-    expect(
-      panel.find<HTMLTextAreaElement>("textarea").element.value,
-    ).toBe("请润色这段文字");
+    expect(panel.find<HTMLTextAreaElement>("textarea").element.value).toBe("请润色这段文字");
 
     await wrapper.find('[data-ai-action="generate"]').trigger("click");
     await vi.waitFor(() => {
@@ -187,7 +210,7 @@ describe("KEditor (Vue) new capabilities", () => {
     expect(handle.getHTML()).toBe("<p>hello</p>");
   });
 
-  it("rebuilds the editor when one-time props change and preserves the document", async () => {
+  it("updates maxLength without replacing the editor or trimming existing content", async () => {
     const wrapper = mountEditor({ maxLength: 20 });
     await flush();
     const handle = wrapper.vm as unknown as KEditorHandle;
@@ -201,14 +224,15 @@ describe("KEditor (Vue) new capabilities", () => {
     await flush();
     const second = handle.editor;
     expect(second).toBeDefined();
-    expect(second).not.toBe(first);
-    expect(first?.isDestroyed).toBe(true);
+    expect(second).toBe(first);
+    expect(first?.isDestroyed).toBe(false);
+    first?.commands.insertContent("x");
     expect(handle.getHTML()).toBe("<p>changed</p>");
   });
 
   it("renders on the server without creating an editor instance", async () => {
     const app = createSSRApp({
-      render: () => h(KEditor, { defaultValue: "<p>ssr</p>", toolbar: false }),
+      render: () => h(KEditor, { value: "<p>ssr</p>", toolbar: false }),
     });
     const html = await renderToString(app);
     expect(html).toContain("k-editor");

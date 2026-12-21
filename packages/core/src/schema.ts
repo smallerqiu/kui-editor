@@ -12,7 +12,7 @@
  * - Sanitizers/renderers on the server should only accept the nodes/marks listed in
  *   `EDITOR_SCHEMA_NODES` / `EDITOR_SCHEMA_MARKS`.
  */
-export const EDITOR_SCHEMA_VERSION = 3 as const;
+export const EDITOR_SCHEMA_VERSION = 4 as const;
 
 export type EditorSchemaVersion = typeof EDITOR_SCHEMA_VERSION;
 
@@ -37,6 +37,7 @@ export const EDITOR_SCHEMA_CHANGELOG: readonly EditorSchemaChange[] = [
     summary:
       "Additive: mention node (<span data-type=\"mention\" class=\"k-editor-mention\" data-id data-label data-mention-suggestion-char>) inserted when the @mention feature is configured. Inline atoms store the picked id/label; suggestion popups are UI only and never persisted.",
   },
+  {version:4,summary:"Add typography, spacing, cell formatting, subscript and superscript."},
 ];
 
 /** Nodes supported by the schema. Useful for server-side allowlists. */
@@ -70,22 +71,22 @@ export const EDITOR_SCHEMA_MARKS: readonly string[] = [
   "strike",
   "code",
   "link",
-  "textStyle",
+  "textStyle", "subscript","superscript",
 ];
 
 /** Content attributes accepted per node (beyond inline content). */
 export const EDITOR_SCHEMA_ATTRIBUTES: Readonly<Record<string, readonly string[]>> = {
-  heading: ["level", "textAlign", "indent"],
-  paragraph: ["textAlign", "indent"],
+  heading: ["level", "textAlign", "indent", "spaceAfter"],
+  paragraph: ["textAlign", "indent", "spaceAfter"],
   codeBlock: ["language"],
   image: ["src", "alt", "title", "width", "align", "caption"],
   table: [],
   tableRow: [],
-  tableHeader: ["colspan", "rowspan", "colwidth"],
-  tableCell: ["colspan", "rowspan", "colwidth"],
+  tableHeader: ["colspan", "rowspan", "colwidth","cellColor","cellAlign","verticalAlign"],
+  tableCell: ["colspan", "rowspan", "colwidth","cellColor","cellAlign","verticalAlign"],
   taskItem: ["checked"],
   link: ["href", "target", "rel", "class"],
-  textStyle: ["color", "backgroundColor"],
+  textStyle: ["color", "backgroundColor","fontFamily","fontSize","lineHeight"],
   mention: ["id", "label", "mentionSuggestionChar"],
 };
 

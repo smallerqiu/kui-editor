@@ -5,3 +5,6 @@ dist
 .vite
 coverage
 packages/*/types
+
+test-results/
+playwright-report/

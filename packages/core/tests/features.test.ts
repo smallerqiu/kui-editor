@@ -14,7 +14,10 @@ import {
   canMergeTableCells,
   canSplitTableCell,
   copyCodeBlock,
+  cancelEditorUploads,
   createAIRequest,
+  createChangePayload,
+  trackEditorRange,
   createCollabExtensions,
   createEditorExtensions,
   createLocalCollabNetwork,
@@ -47,7 +50,10 @@ import {
 
 const editors: Editor[] = [];
 
-const createEditor = (content = "<p>hello</p>", options: Parameters<typeof createEditorExtensions>[0] = {}) => {
+const createEditor = (
+  content = "<p>hello</p>",
+  options: Parameters<typeof createEditorExtensions>[0] = {},
+) => {
   const element = document.createElement("div");
   document.body.appendChild(element);
   const editor = new Editor({
@@ -159,15 +165,23 @@ afterEach(() => {
 
 describe("schema contract", () => {
   it("exposes a versioned schema contract for stored content", () => {
-    expect(EDITOR_SCHEMA_VERSION).toBe(3);
+    expect(EDITOR_SCHEMA_VERSION).toBe(4);
     expect(isSupportedSchemaVersion(3)).toBe(true);
     expect(isSupportedSchemaVersion(2)).toBe(true);
     expect(isSupportedSchemaVersion(1)).toBe(true);
     expect(isSupportedSchemaVersion(0)).toBe(false);
-    expect(isSupportedSchemaVersion(4)).toBe(false);
+    expect(isSupportedSchemaVersion(5)).toBe(false);
     expect(isSupportedSchemaVersion("2" as unknown as number)).toBe(false);
     expect(EDITOR_SCHEMA_NODES).toEqual(
-      expect.arrayContaining(["doc", "paragraph", "heading", "table", "taskList", "image", "mention"]),
+      expect.arrayContaining([
+        "doc",
+        "paragraph",
+        "heading",
+        "table",
+        "taskList",
+        "image",
+        "mention",
+      ]),
     );
     expect(EDITOR_SCHEMA_MARKS).toEqual(
       expect.arrayContaining(["bold", "italic", "link", "textStyle"]),
@@ -393,9 +407,9 @@ describe("image upload placeholders", () => {
     expect(card?.querySelector('[data-upload-action="retry"]')).not.toBeNull();
 
     shouldFail = false;
-    card!.querySelector<HTMLButtonElement>('[data-upload-action="retry"]')!.dispatchEvent(
-      new MouseEvent("click", { bubbles: true }),
-    );
+    card!
+      .querySelector<HTMLButtonElement>('[data-upload-action="retry"]')!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await vi.waitFor(() => {
       expect(editor.getHTML()).toContain("https://cdn.test/retry.png");
     });
@@ -540,9 +554,9 @@ describe("AI helpers", () => {
     expect(applyAIResult(editor, { from: prepared.from, to: prepared.to }, "   ")).toBe(false);
     expect(editor.getHTML()).toBe("<p>Alpha beta gamma</p>");
 
-    expect(
-      applyAIResult(editor, { from: prepared.from, to: prepared.to }, "First\n\nSecond"),
-    ).toBe(true);
+    expect(applyAIResult(editor, { from: prepared.from, to: prepared.to }, "First\n\nSecond")).toBe(
+      true,
+    );
     const html = editor.getHTML();
     expect(html).toContain("<p>First</p>");
     expect(html).toContain("<p></p>");
@@ -586,10 +600,10 @@ describe("sanitizeHTML (DOM-free)", () => {
       '<a title="ok">link</a>',
     );
     expect(
-      sanitizeHTML('<a href=" https://example.com/a?b=1&c=2 " target="_blank" rel="noopener evil">x</a>'),
-    ).toBe(
-      '<a href="https://example.com/a?b=1&amp;c=2" target="_blank" rel="noopener">x</a>',
-    );
+      sanitizeHTML(
+        '<a href=" https://example.com/a?b=1&c=2 " target="_blank" rel="noopener evil">x</a>',
+      ),
+    ).toBe('<a href="https://example.com/a?b=1&amp;c=2" target="_blank" rel="noopener">x</a>');
     expect(sanitizeHTML('<img src="data:image/png;base64,xx" onerror="x" alt="a">')).toBe(
       '<img alt="a">',
     );
@@ -616,14 +630,14 @@ describe("sanitizeHTML (DOM-free)", () => {
     expect(sanitizeHTML('<code class="language-ts evil">x</code>')).toBe(
       '<code class="language-ts">x</code>',
     );
-    expect(sanitizeHTML("<td colspan=\"2\" rowspan=\"bad\">x</td>")).toBe(
-      '<td colspan="2">x</td>',
-    );
+    expect(sanitizeHTML('<td colspan="2" rowspan="bad">x</td>')).toBe('<td colspan="2">x</td>');
     expect(
       sanitizeHTML(
         '<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>x</p></li></ul>',
       ),
-    ).toBe('<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>x</p></li></ul>');
+    ).toBe(
+      '<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>x</p></li></ul>',
+    );
     expect(sanitizeHTML('<p data-indent="2" data-other="x">x</p>')).toBe(
       '<p data-indent="2">x</p>',
     );
@@ -658,7 +672,8 @@ describe("@mention suggestions", () => {
     const onSelect = vi.fn();
     const editor = createEditor("<p></p>", {
       mention: {
-        items: (query) => people.filter((person) => person.label.toLowerCase().startsWith(query.toLowerCase())),
+        items: (query) =>
+          people.filter((person) => person.label.toLowerCase().startsWith(query.toLowerCase())),
         onSelect,
       },
     });
@@ -700,7 +715,9 @@ describe("@mention suggestions", () => {
     expect(popup.querySelectorAll(".k-editor-mention-item")).toHaveLength(2);
 
     expect(pressKey(editor, "ArrowDown")).toBe(true);
-    expect(popup.querySelectorAll(".k-editor-mention-item")[1].classList.contains("is-active")).toBe(true);
+    expect(
+      popup.querySelectorAll(".k-editor-mention-item")[1].classList.contains("is-active"),
+    ).toBe(true);
     expect(pressKey(editor, "ArrowUp")).toBe(true);
     expect(pressKey(editor, "Escape")).toBe(true);
     expect(document.querySelector(".k-editor-mention-popup")).toBeNull();
@@ -714,4 +731,45 @@ describe("@mention suggestions", () => {
     expect(editor.getHTML()).toContain('data-id="bob"');
     expect(editor.getHTML()).toContain("#Bob");
   });
+});
+
+describe("pending editor operations", () => {
+  it("tracks edits before a selection and preserves lazy change snapshots", () => {
+    const editor = createEditor("<p>hello</p>");
+    editor.commands.setTextSelection({ from: 2, to: 5 });
+    const change = createChangePayload(editor);
+    const tracked = trackEditorRange(editor);
+    editor.commands.insertContentAt(1, "abc");
+    expect(tracked.read()).toEqual({ from: 5, to: 8 });
+    expect(change.html).toBe("<p>hello</p>");
+    expect(change.text).toBe("hello");
+    expect(change.json.content?.[0].content?.[0].text).toBe("hello");
+    editor.commands.insertContentAt(6, "!");
+    expect(tracked.read()).toBeNull();
+    tracked.dispose();
+  });
+  it.each(["readonly", "replace", "destroy"])("discards pending uploads on %s", async (action) => {
+    const editor = createEditor("<p>hello</p>");
+    editor.commands.selectAll();
+    const pending = uploadImages(editor, [makeFile("cat.png")], { upload: async () => "cat.png" });
+    if (action === "readonly") editor.setEditable(false, false);
+    if (action === "replace") editor.commands.setContent("<p>new</p>");
+    if (action === "destroy") editor.destroy();
+    expect((await pending).inserted).toBe(0);
+    if (!editor.isDestroyed)
+      expect(editor.getHTML()).toBe(action === "replace" ? "<p>new</p>" : "<p>hello</p>");
+  });
+});
+
+it("settles cancelled batches even if the upload adapter ignores abort", async () => {
+  const editor = createEditor("<p>hello</p>");
+  const pending = uploadImages(editor, [makeFile("cat.png")], {
+    upload: () => new Promise<string>(() => {}),
+    renderUploadPlaceholder: testUploadRenderer,
+  });
+  editor.setEditable(false, false);
+  cancelEditorUploads(editor);
+  editor.setEditable(true, false);
+  expect((await pending).inserted).toBe(0);
+  expect(editor.view.dom.querySelector(".k-editor-upload-placeholder")).toBeNull();
 });

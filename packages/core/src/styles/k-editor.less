@@ -1046,3 +1046,32 @@ body.k-editor-fullscreen-lock {
 .k-editor-mention-popup.is-dark .k-editor-mention-description {
   color: #bfbfbf;
 }
+
+.k-editor.is-sticky .k-editor-toolbar {position:sticky;top:0;z-index:6;background:var(--k-editor-surface)}
+.k-editor-toolbar {
+  position:relative;
+  > * { flex-shrink:0 }
+  &:not([data-expanded]) > [data-overflow] {position:absolute;visibility:hidden;pointer-events:none;left:0;max-width:100%;overflow:hidden}
+  &[data-expanded] {box-shadow:var(--k-editor-panel-shadow)}
+  .k-editor-more {margin-left:auto}
+  .k-editor-more[hidden]{display:none}
+  .k-editor-toolbar-group {max-width:100%;flex-wrap:wrap}
+}
+.k-editor [role=dialog][k-placement]{max-height:calc(100vh - 16px);overflow-y:auto}
+
+.k-editor-viewer { border:0; --k-editor-content-min-height:0 }
+.k-editor[aria-invalid=true]{border-color:var(--k-editor-danger)}
+.k-editor-tools-host {position:relative;min-width:0}
+.k-editor-tools {
+ display:flex;align-items:center;gap:4px;flex-wrap:wrap;
+ color:var(--k-editor-text-color);background:var(--k-editor-surface);padding:4px;
+ &[hidden]{display:none}
+ button,select,input {cursor:pointer; background:transparent; border:1px solid var(--k-editor-border-color);color:inherit;border-radius:4px;min-height:26px;font:inherit;font-size:12px;padding:2px 6px}
+ input {cursor:text}
+ button:hover,button[aria-selected=true],button[aria-pressed=true]{background:var(--k-editor-primary-soft);color:var(--k-editor-primary)}
+}
+.k-editor-floating,.k-editor-image-actions,.k-editor-grid {position:absolute; z-index:8;max-width:100%;box-shadow:var(--k-editor-panel-shadow);border-radius:6px;border:1px solid var(--k-editor-border-color)}
+.k-editor-slash {flex-flow:column;align-items:stretch;max-height:240px;overflow:auto}
+.k-editor-grid{display:grid;grid-template-columns:repeat(10,16px);button{min-height:16px;padding:0;border-radius:2px}.picked{background:var(--k-editor-primary-soft);border-color:var(--k-editor-primary)}}
+.k-editor-image-actions {padding:1px;button:last-child{cursor:nwse-resize;touch-action:none}}
+.k-editor-preview{background:transparent;border:0;cursor:zoom-out;img{max-width:90vw;max-height:85vh} &::backdrop {background:#000b}}

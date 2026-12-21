@@ -69,7 +69,7 @@ function textToParagraphs(text: string): JSONContent[] {
  * Empty/whitespace-only results are ignored. Returns true when content was inserted.
  */
 export function applyAIResult(editor: Editor, range: EditorAIRange, text: string): boolean {
-  if (editor.isDestroyed) return false;
+  if (editor.isDestroyed || !editor.isEditable) return false;
   if (!text || text.trim().length === 0) return false;
   const docSize = editor.state.doc.content.size;
   const from = Math.min(Math.max(0, range.from), docSize);

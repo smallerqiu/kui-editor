@@ -1,3 +1,8 @@
+import { Extension } from "@tiptap/core";
+import { Markdown } from "@tiptap/markdown";
+import { Subscript } from "@tiptap/extension-subscript";
+import { Superscript } from "@tiptap/extension-superscript";
+import {FontFamily,FontSize,LineHeight} from "@tiptap/extension-text-style";
 import type { Extensions } from "@tiptap/core";
 import { Color } from "@tiptap/extension-color";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
@@ -38,6 +43,7 @@ export type { TaskItemOptions, TaskListOptions } from "@tiptap/extension-list";
 export type { TextAlignOptions } from "@tiptap/extension-text-align";
 
 export interface EditorPresetOptions {
+  runtime?: () => { placeholder: string; maxLength?: number };
   /** Placeholder text shown while the document is empty. */
   placeholder?: string;
   /** Maximum character count. When set, input beyond the limit is blocked by CharacterCount. */
@@ -100,6 +106,22 @@ export function createEditorExtensions(options: EditorPresetOptions = {}): Exten
       },
       ...(collab ? { undoRedo: false } : {}),
     }),
+    Markdown, Subscript, Superscript, FontFamily, FontSize, LineHeight,
+    Extension.create({
+      name:"editorLayout",
+      addGlobalAttributes(){
+        const style=(key:string,css:string)=>({
+          default:null,parseHTML:(el:HTMLElement)=>el.style.getPropertyValue(css)||null,
+          renderHTML:(attrs:Record<string,string>)=>attrs[key]?{style:css+": "+attrs[key]}:{}
+        });
+        return [
+          {types:["paragraph","heading"],attributes:{spaceAfter:style("spaceAfter","margin-bottom")}},
+          {types:["tableHeader","tableCell"],attributes:{
+             cellColor:style("cellColor","background-color"),verticalAlign:style("verticalAlign","vertical-align"),cellAlign:style("cellAlign","text-align")
+          }}
+        ];
+      }
+    }),
     TextStyle,
     Color,
     BackgroundColor,
@@ -122,11 +144,17 @@ export function createEditorExtensions(options: EditorPresetOptions = {}): Exten
       },
     }),
     Placeholder.configure({
-      placeholder,
+      placeholder: options.runtime ? () => options.runtime!().placeholder : placeholder,
       showOnlyWhenEditable: false,
     }),
-    CharacterCount.configure({
-      limit: maxLength && maxLength > 0 ? maxLength : null,
+    CharacterCount.extend({
+      addProseMirrorPlugins(){
+        Object.defineProperty(this.options,"limit",{configurable:true,get:()=>{
+          const limit=options.runtime ? options.runtime().maxLength : maxLength;
+          return limit && limit>0?limit:null;
+        }});
+        return this.parent!();
+      }
     }),
     CodeHighlight.configure({ highlighter }),
     ...(markdownShortcuts ? [MarkdownUnderline] : []),

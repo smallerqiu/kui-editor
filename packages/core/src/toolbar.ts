@@ -532,7 +532,9 @@ export const DEFAULT_TOOLBAR: ToolbarItemName[] = [
  * The image button only appears automatically when an upload adapter is configured and the
  * AI button only when an AI adapter is configured, so editors without them keep a smaller layout.
  */
-export function getDefaultToolbar(options: { imageUpload?: boolean; ai?: boolean } = {}): ToolbarItemName[] {
+export type EditorPreset = "simple" | "standard" | "full";
+export function getDefaultToolbar(options: { preset?:EditorPreset; imageUpload?: boolean; ai?: boolean } = {}): ToolbarItemName[] {
+  if(options.preset === "simple") return ["undo","redo","bold","italic","underline","bulletList","link","clearFormat"];
   const items = [...DEFAULT_TOOLBAR];
   const withoutImage = options.imageUpload ? items : items.filter((name) => name !== "image");
   if (!options.ai) return withoutImage;

@@ -4,7 +4,7 @@ import type { EditorSchemaVersion } from "./schema";
 export type { Editor, JSONContent };
 
 /** Output format of the editor value. */
-export type EditorOutputFormat = "html" | "json";
+export type EditorOutputFormat = "html" | "json" | "markdown";
 
 export type EditorLocaleCode = "zh-CN" | "en-US";
 
@@ -93,6 +93,7 @@ export interface EditorLocale {
   placeholder: string;
   characters: string;
   toolbar: string;
+  more: string;
 }
 
 export type EditorLocaleInput = EditorLocaleCode | Partial<EditorLocale>;
@@ -113,6 +114,7 @@ export interface KEditorHandle {
   blur: () => void;
   clear: () => void;
   getHTML: () => string;
+  getMarkdown: () => string;
   getJSON: () => JSONContent;
   getText: () => string;
   getCharacterCount: () => number;

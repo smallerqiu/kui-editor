@@ -14,6 +14,7 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import type { Extensions } from "@tiptap/core";
 import {
   Button,
+  Popup, Form,
   ColorPickerPanel,
   Input,
   Select,
@@ -28,22 +29,26 @@ import {
   applyColor,
   applyFullscreen,
   applyLink,
-  BACKGROUND_COLOR_PALETTE,
+
   bindImageUploadEvents,
   copyCodeBlock,
   createAIRequest,
   createEditorExtensions,
   DEFAULT_IMAGE_ACCEPT,
-  EDITOR_SCHEMA_VERSION,
+  cancelEditorUploads,
+  createChangePayload,
+  trackEditorRange,
+  isColorPanelTarget,
+  isColorEdit,
   getCharacterCount,
   getCodeBlockInfo,
   getCodeLanguageOptions,
-  getColorState,
-  getDefaultToolbar,
+  getColorState, serializeContent,
+  mountEditorTools, getDefaultToolbar, observeToolbar, createColorHistory, type EditorPreset,
   getImageWidthPercent,
   getLinkDraft,
   getLinkInfo,
-  getLinkPanelPosition,
+
   getSelectedImageInfo,
   getTableInfo,
   getToolbarItemState,
@@ -59,7 +64,7 @@ import {
   shouldExitFullscreen,
   submitLink,
   tableActions,
-  TEXT_COLOR_PALETTE,
+
   updateSelectedImage,
   uploadImages,
   type ColorPanelKind,
@@ -85,12 +90,15 @@ import { resolveToolbarIconPaths } from "./icons";
 export interface KEditorProps {
   /** Controlled value. Format follows `format` (html string by default). */
   value?: string | JSONContent;
-  /** Uncontrolled initial content. */
-  defaultValue?: string | JSONContent;
   /** Format of the value passed to `onChange`. Defaults to "html". */
   format?: EditorOutputFormat;
   /** Placeholder text. Changing it later rebuilds the editor instance. */
   placeholder?: string;
+  id?:string;
+  "aria-invalid"?:boolean;
+  "aria-describedby"?:string;
+  "aria-labelledby"?:string;
+  "aria-required"?:boolean;
   readOnly?: boolean;
   disabled?: boolean;
   /** Character limit, enforced by the shared CharacterCount extension. Changing it rebuilds. */
@@ -100,6 +108,10 @@ export interface KEditorProps {
    * Accepts built-in item names and `CustomToolbarItem` objects in any mix.
    */
   toolbar?: ToolbarEntry[] | false;
+  preset?: EditorPreset;
+  bubbleMenu?: boolean | ToolbarEntry[];
+  slashCommand?: boolean;
+  sticky?: boolean;
   /** Show the footer character counter. Automatically shown when `maxLength` is set. */
   showCount?: boolean;
   locale?: EditorLocaleInput;
@@ -163,22 +175,19 @@ export interface KEditorProps {
 interface LinkPanelState {
   href: string;
   text: string;
-  top: number;
-  left: number;
+  anchor: HTMLElement;
   canRemove: boolean;
 }
 
 interface ColorPanelState {
   kind: ColorPanelKind;
-  top: number;
-  left: number;
+  anchor: HTMLElement;
   current: string | null;
 }
 
 interface AIPanelState {
   prompt: string;
-  top: number;
-  left: number;
+  anchor: HTMLElement;
   status: "idle" | "loading" | "error";
   error?: string;
 }
@@ -215,7 +224,7 @@ const idOf = (value: unknown): string => {
   return String(value);
 };
 
-export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(props, ref) {
+const EditorControl = forwardRef<KEditorHandle, KEditorProps>(function KEditor(props, ref) {
   const {
     readOnly = false,
     disabled = false,
@@ -239,6 +248,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     style,
   } = props;
 
+  const history=useMemo(createColorHistory,[]);
   const latest = useRef(props);
   latest.current = props;
   const mentionRef = useRef(props.mention);
@@ -246,7 +256,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
 
   const locale = resolveLocale(props.locale);
   const placeholderText = props.placeholder ?? locale.placeholder;
-  const initialContentRef = useRef<string | JSONContent>(props.value ?? props.defaultValue ?? "");
+  const initialContentRef = useRef<string | JSONContent>(props.value ?? "");
   // Latest document value, read when the editor is rebuilt so content survives option changes.
   const currentContentRef = useRef<string | JSONContent | null>(null);
   const lastEmittedRef = useRef<string | JSONContent | undefined>(undefined);
@@ -278,8 +288,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
   // Options read only when the editor is created; when this signature changes the hook
   // rebuilds the editor instance (preserving content via currentContentRef).
   const rebuildSignature = [
-    placeholderText,
-    maxLength ?? "",
+
     idOf(highlight),
     markdownShortcuts ? "1" : "0",
     pasteClean ? "1" : "0",
@@ -295,6 +304,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
   const extensions = useMemo(
     () =>
       createEditorExtensions({
+        runtime: () => ({placeholder: latest.current.placeholder ?? resolveLocale(latest.current.locale).placeholder, maxLength: latest.current.maxLength}),
         placeholder: placeholderText,
         maxLength,
         highlighter: highlight,
@@ -318,16 +328,8 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
 
   const emitChange = useCallback((current: Editor) => {
     const p = latest.current;
-    const html = current.getHTML();
-    const json = current.getJSON();
-    const payload: EditorChangePayload = {
-      html,
-      json,
-      text: current.getText(),
-      editor: current,
-      schemaVersion: EDITOR_SCHEMA_VERSION,
-    };
-    const value = p.format === "json" ? json : html;
+    const payload = createChangePayload(current);
+    const value = p.format==="markdown"?current.getMarkdown():p.format === "json" ? payload.json : payload.html;
     lastEmittedRef.current = value;
     currentContentRef.current = value;
     p.onChange?.(value, payload);
@@ -366,6 +368,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
   const editor = useEditor(
     {
       extensions,
+      contentType:props.format==="markdown" && typeof(currentContentRef.current??initialContentRef.current)==="string"?"markdown":undefined,
       content: currentContentRef.current ?? initialContentRef.current,
       editable: !(readOnly || disabled),
       enableInputRules: markdownShortcuts,
@@ -380,6 +383,14 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
       onCreate,
     },
     [rebuildSignature],
+  );
+
+  useEffect(
+    () => () => {
+      aiControllerRef.current?.abort();
+      if (editor && !editor.isDestroyed) cancelEditorUploads(editor);
+    },
+    [editor],
   );
 
   // Close transient panels and abort pending AI work when the editor instance is rebuilt.
@@ -398,10 +409,23 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
   const editorRef = useRef<Editor | null>(null);
   editorRef.current = editor ?? null;
 
+  useEffect(() => {
+    if (editor && !editor.isDestroyed) editor.view.updateState(editor.state);
+  }, [editor, placeholderText]);
   const editable = !(readOnly || disabled);
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
-    editor.setEditable(editable);
+    editor.setEditable(editable, false);
+    if (!editable) {
+      cancelEditorUploads(editor);
+      aiControllerRef.current?.abort();
+      aiPanelRef.current = null;
+      linkPanelRef.current = null;
+      colorPanelRefState.current = null;
+      setAiPanel(null);
+      setLinkPanel(null);
+      setColorPanel(null);
+    }
   }, [editor, editable]);
 
   const toggleFullscreen = useCallback(() => {
@@ -481,13 +505,13 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     const p = latest.current;
     if (p.value === undefined) return;
     if (p.value === lastEmittedRef.current) return;
-    const currentValue = p.format === "json" ? editor.getJSON() : editor.getHTML();
+    const currentValue = serializeContent(editor,p.format);
     if (contentEquals(p.value, currentValue)) {
       lastEmittedRef.current = p.value;
       currentContentRef.current = p.value;
       return;
     }
-    editor.commands.setContent(p.value, { emitUpdate: false });
+    editor.commands.setContent(p.value, { emitUpdate: false,contentType:typeof p.value==="string" && p.format==="markdown"?"markdown":undefined });
     lastEmittedRef.current = p.value;
     currentContentRef.current = p.value;
   }, [editor, props.value, props.format]);
@@ -515,7 +539,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
       setColorPanel(null);
       const panel: LinkPanelState = {
         ...getLinkDraft(current),
-        ...getLinkPanelPosition(root, anchor, 288, 208),
+        anchor,
         canRemove: !!getLinkInfo(current),
       };
       linkPanelRef.current = panel;
@@ -573,8 +597,8 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
       const state = getColorState(current);
       const panel: ColorPanelState = {
         kind,
-        ...getLinkPanelPosition(root, anchor, 258, 400),
-        current: kind === "text" ? state.text : state.background,
+        anchor,
+        current: (kind === "text" ? state.text : state.background) ?? history.last(kind) ?? null,
       };
       colorPanelRefState.current = panel;
       setColorPanel(panel);
@@ -586,9 +610,10 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     (color: string | null, close: boolean) => {
       const panel = colorPanelRefState.current;
       const current = editor && !editor.isDestroyed ? editor : null;
-      if (!panel || !current) return;
+      if (!panel || !current || !current.isEditable) return;
       applyingColorRef.current = true;
       try {
+        if(color) history.remember(panel.kind,color);
         applyColor(current, panel.kind, color, { focus: close });
         if (!color) removeEmptyTextStyle(current);
       } finally {
@@ -645,7 +670,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
       setColorPanel(null);
       const suite = resolveLocale(latest.current.locale);
       const panel: AIPanelState = {
-        ...getLinkPanelPosition(root, anchor, 320, 232),
+        anchor,
         prompt: latest.current.ai.prompt ?? suite.aiPromptDefault,
         status: "idle",
       };
@@ -662,6 +687,8 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     if (!panel || !current || !aiOptions || panel.status === "loading") return;
     const controller = new AbortController();
     aiControllerRef.current = controller;
+    const tracked = trackEditorRange(current);
+    controller.signal.addEventListener("abort", tracked.dispose, { once: true });
     const prepared = createAIRequest(current, panel.prompt.trim(), controller.signal);
     const loading: AIPanelState = { ...panel, status: "loading", error: undefined };
     aiPanelRef.current = loading;
@@ -679,7 +706,8 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
         setAiPanel(failed);
         return;
       }
-      if (applyAIResult(current, { from: prepared.from, to: prepared.to }, result)) {
+      const range = tracked.read();
+      if (range && applyAIResult(current, range, result)) {
         aiControllerRef.current = null;
         aiPanelRef.current = null;
         setAiPanel(null);
@@ -703,6 +731,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
       aiPanelRef.current = failed;
       setAiPanel(failed);
     } finally {
+      tracked.dispose();
       if (aiControllerRef.current === controller) aiControllerRef.current = null;
     }
   }, [editor]);
@@ -782,12 +811,16 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
       const target = event.target as Element | null;
       const closest = (selector: string) =>
         target && typeof target.closest === "function" ? target.closest(selector) : null;
-      if (linkPanelRef.current && !closest(".k-editor-link-panel") && !closest('[data-item="link"]')) {
+      if (
+        linkPanelRef.current &&
+        !closest(".k-editor-link-panel") &&
+        !closest('[data-item="link"]')
+      ) {
         closeLinkPanel();
       }
       if (
         colorPanelRefState.current &&
-        !closest(".k-editor-color-panel") &&
+        !isColorPanelTarget(colorPanelElRef.current, target) &&
         !closest('[data-item="textColor"]') &&
         !closest('[data-item="backgroundColor"]')
       ) {
@@ -890,16 +923,14 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
       clear: () => {
         editor?.commands.clearContent();
       },
+      getMarkdown:()=>editor?.getMarkdown()??"",
       getHTML: () => editor?.getHTML() ?? "",
       getJSON: () => editor?.getJSON() ?? emptyDoc(),
       getText: () => editor?.getText() ?? "",
       getCharacterCount: () => (editor ? getCharacterCount(editor) : 0),
-      setContent: (value, _format = "html") => {
+      setContent: (value, _format = latest.current.format) => {
         if (!editor) return;
-        editor.commands.setContent(value, { emitUpdate: false });
-        lastEmittedRef.current =
-          latest.current.format === "json" ? editor.getJSON() : editor.getHTML();
-        currentContentRef.current = lastEmittedRef.current;
+        editor.commands.setContent(value, { emitUpdate: false,contentType:typeof value==="string" && _format==="markdown"?"markdown":undefined });
         emitChange(editor);
       },
       isEmpty: () => editor?.isEmpty ?? true,
@@ -916,10 +947,14 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     [editor, emitChange],
   );
 
+  useEffect(()=>observeToolbar(rootRef.current),[editor,toolbar,props.preset]);
+  const toolsHost=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+   if(!editor||editor.isDestroyed||!toolsHost.current||!editable)return;
+   return mountEditorTools(toolsHost.current,editor,locale,{full:props.preset==="full"&&toolbar===undefined,english:props.locale==="en-US",bubbleMenu:props.bubbleMenu,slashCommand:props.slashCommand},runToolbarItem)
+  },[editor,editable,props.preset,toolbar,props.locale,props.bubbleMenu,props.slashCommand,runToolbarItem]);
   const groups = resolveToolbar(
-    toolbar === undefined
-      ? getDefaultToolbar({ imageUpload: !!upload, ai: !!ai })
-      : toolbar,
+    toolbar === undefined ? getDefaultToolbar({ preset:props.preset, imageUpload: !!upload, ai: !!ai }) : toolbar,
   );
   const tableInfo = editor && !editor.isDestroyed ? getTableInfo(editor) : null;
   const codeInfo = editor && !editor.isDestroyed ? getCodeBlockInfo(editor) : null;
@@ -927,10 +962,9 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
   const count = editor && !editor.isDestroyed ? getCharacterCount(editor) : 0;
   const limitReached = !!maxLength && count >= maxLength;
   const showFooter = showCount || !!maxLength;
-  const paletteColors =
-    colorPanel?.kind === "text" ? TEXT_COLOR_PALETTE : BACKGROUND_COLOR_PALETTE;
   const rootClassName = [
     "k-editor",
+    props.sticky ? "is-sticky" : "",
     disabled ? "is-disabled" : "",
     readOnly ? "is-readonly" : "",
     fullscreen ? "is-fullscreen" : "",
@@ -946,6 +980,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
       ref={rootRef}
       className={rootClassName}
       style={style}
+      id={props.id} aria-invalid={props["aria-invalid"]} aria-describedby={props["aria-describedby"]} aria-labelledby={props["aria-labelledby"]} aria-required={props["aria-required"]}
       aria-disabled={disabled ? "true" : undefined}
     >
       {editor && groups.length > 0 && (
@@ -992,6 +1027,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
               })}
             </div>
           ))}
+          <button type="button" className="k-editor-toolbar-item k-editor-more" hidden disabled={disabled} aria-label={locale.more} aria-expanded="false" onMouseDown={event=>event.preventDefault()}>•••</button>
         </div>
       )}
       {editor && tableInfo && editable && (
@@ -1030,10 +1066,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
             options={getCodeLanguageOptions(codeInfo.language)}
             clearable={false}
             onChange={(value) => {
-              setCodeBlockLanguage(
-                editor,
-                String(Array.isArray(value) ? value[0] : value),
-              );
+              setCodeBlockLanguage(editor, String(Array.isArray(value) ? value[0] : value));
             }}
           />
           <Button
@@ -1169,12 +1202,12 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
         />
       )}
       {linkPanel && (
-        <div
+        <Popup open raw trigger="manual" placement="bottom-left" offset={4} closeOnOutsideClick={false} closeOnEscape={false} getPopupContainer={() => rootRef.current} target={{current:linkPanel.anchor}} onAfterOpen={()=>panelElRef.current?.querySelector<HTMLInputElement>('[data-field="href"]')?.focus()} overlay={<div
           ref={panelElRef}
           className="k-editor-link-panel"
           role="dialog"
           aria-label={locale.linkPanel}
-          style={{ top: linkPanel.top, left: linkPanel.left }}
+
           onKeyDown={onPanelKeydown}
         >
           <label className="k-editor-link-field">
@@ -1234,16 +1267,16 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
               {locale.linkCancel}
             </Button>
           </div>
-        </div>
+        </div>} />
       )}
       {colorPanel && (
-        <div
+        <Popup open raw trigger="manual" placement="bottom-left" offset={4} closeOnOutsideClick={false} closeOnEscape={false} getPopupContainer={() => rootRef.current} target={{current:colorPanel.anchor}} overlay={<div
           ref={colorPanelElRef}
           className="k-editor-color-panel"
           role="dialog"
           aria-label={colorPanel.kind === "text" ? locale.textColor : locale.backgroundColor}
           tabIndex={-1}
-          style={{ top: colorPanel.top, left: colorPanel.left }}
+
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault();
@@ -1257,10 +1290,12 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
           </span>
           <ColorPickerPanel
             value={colorPanel.current ?? "#000000"}
-            presets={[...paletteColors]}
-            mode="hex"
+            presets={history.palette(colorPanel.kind)}
+
             disabledAlpha
-            onChange={(color) => applyPanelColor(color, false)}
+            onChange={(color) =>
+              isColorEdit(colorPanelElRef.current, color) && applyPanelColor(color, false)
+            }
           />
           <div className="k-editor-color-footer">
             <Button
@@ -1280,15 +1315,15 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
               {locale.colorDone}
             </Button>
           </div>
-        </div>
+        </div>} />
       )}
       {aiPanel && editor && (
-        <div
+        <Popup open raw trigger="manual" placement="bottom-left" offset={4} closeOnOutsideClick={false} closeOnEscape={false} getPopupContainer={() => rootRef.current} target={{current:aiPanel.anchor}} overlay={<div
           ref={aiPanelElRef}
           className="k-editor-link-panel k-editor-ai-panel"
           role="dialog"
           aria-label={locale.aiPanel}
-          style={{ top: aiPanel.top, left: aiPanel.left }}
+
           onKeyDown={onAIPanelKeydown}
         >
           <label className="k-editor-link-field">
@@ -1312,9 +1347,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
               role={aiPanel.status === "error" ? "alert" : "status"}
               aria-live="polite"
             >
-              {aiPanel.status === "loading"
-                ? locale.aiLoading
-                : (aiPanel.error ?? locale.aiFailed)}
+              {aiPanel.status === "loading" ? locale.aiLoading : (aiPanel.error ?? locale.aiFailed)}
             </div>
           )}
           <div className="k-editor-link-actions">
@@ -1337,8 +1370,9 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
               {locale.aiCancel}
             </Button>
           </div>
-        </div>
+        </div>} />
       )}
+      {editable && editor && <div className="k-editor-tools-host" ref={toolsHost}/> }
       <div className="k-editor-content">
         <EditorContent editor={editor} />
       </div>
@@ -1353,3 +1387,7 @@ export const KEditor = forwardRef<KEditorHandle, KEditorProps>(function KEditor(
     </div>
   );
 });
+
+// Older react-kui releases do not expose the external field adapter yet.
+const formAdapter=Form as typeof Form & {createField?:(control:typeof EditorControl,options:{inherit:string[]})=>typeof EditorControl};
+export const KEditor=formAdapter.createField?.(EditorControl,{inherit:["disabled","readOnly"]})??EditorControl;

@@ -22,3 +22,7 @@ export * from "./collab";
 export * from "./ai";
 export * from "./mention";
 export * from "./ui";
+export * from "./async-range";
+
+export type { MarkdownManager } from "@tiptap/markdown";
+export * from "./tools";

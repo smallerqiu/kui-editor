@@ -25,7 +25,7 @@ export interface EditorCodeBlockInfo {
 
 const codeHighlightPluginKey = new PluginKey<DecorationSet>("codeHighlight");
 
-function buildDecorations(doc: ProseMirrorNode, highlighter?: EditorHighlighter): DecorationSet {
+function buildDecorations(doc: ProseMirrorNode, highlighter?: EditorHighlighter, cache=new WeakMap<ProseMirrorNode,ReturnType<typeof highlightCode>>()): DecorationSet {
   const decorations: Decoration[] = [];
   doc.descendants((node, pos) => {
     if (node.type.name !== "codeBlock") return true;
@@ -33,7 +33,12 @@ function buildDecorations(doc: ProseMirrorNode, highlighter?: EditorHighlighter)
     if (!code) return false;
     const language = normalizeLanguage(node.attrs.language as string | null | undefined);
     let offset = pos + 1;
-    for (const token of highlightCode(code, language, highlighter)) {
+    let tokens=cache.get(node);
+    if(!tokens){
+      tokens=highlightCode(code,language,highlighter);
+      cache.set(node,tokens);
+    }
+    for (const token of tokens) {
       const from = offset;
       const to = offset + token.text.length;
       if (token.type !== "plain" && to > from) {
@@ -59,13 +64,14 @@ export const CodeHighlight = Extension.create<CodeHighlightOptions>({
 
   addProseMirrorPlugins() {
     const highlighter = this.options.highlighter;
+    const cache=new WeakMap<ProseMirrorNode,ReturnType<typeof highlightCode>>();
     return [
       new Plugin<DecorationSet>({
         key: codeHighlightPluginKey,
         state: {
-          init: (_config, { doc }) => buildDecorations(doc, highlighter),
+          init: (_config, { doc }) => buildDecorations(doc, highlighter,cache),
           apply: (tr, value, _oldState, newState) =>
-            tr.docChanged ? buildDecorations(newState.doc, highlighter) : value,
+            tr.docChanged ? buildDecorations(newState.doc, highlighter,cache) : value,
         },
         props: {
           decorations: (state) => codeHighlightPluginKey.getState(state) ?? DecorationSet.empty,

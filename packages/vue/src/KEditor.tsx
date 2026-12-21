@@ -1,17 +1,10 @@
-import {
-  computed,
-  defineComponent,
-  nextTick,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  watch,
-} from "vue";
+import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Editor as VueTipTapEditor, EditorContent, useEditor } from "@tiptap/vue-3";
 import type { Extensions } from "@tiptap/core";
 import type { PropType } from "vue";
 import {
   Button,
+  Popup,
   ColorPickerPanel,
   Input,
   Select,
@@ -26,22 +19,26 @@ import {
   applyFullscreen,
   applyLink,
   applyAIResult,
-  BACKGROUND_COLOR_PALETTE,
+
   bindImageUploadEvents,
   copyCodeBlock,
   createAIRequest,
   createEditorExtensions,
   DEFAULT_IMAGE_ACCEPT,
-  EDITOR_SCHEMA_VERSION,
+  cancelEditorUploads,
+  createChangePayload,
+  trackEditorRange,
+  isColorEdit,
+  isColorPanelTarget,
   getCharacterCount,
   getCodeBlockInfo,
   getCodeLanguageOptions,
-  getColorState,
-  getDefaultToolbar,
+  getColorState, serializeContent,
+  mountEditorTools, getDefaultToolbar, observeToolbar, createColorHistory, type EditorPreset,
   getImageWidthPercent,
   getLinkDraft,
   getLinkInfo,
-  getLinkPanelPosition,
+
   getSelectedImageInfo,
   getTableInfo,
   getToolbarItemState,
@@ -57,7 +54,7 @@ import {
   shouldExitFullscreen,
   submitLink,
   tableActions,
-  TEXT_COLOR_PALETTE,
+
   updateSelectedImage,
   uploadImages,
   type ColorPanelKind,
@@ -85,7 +82,7 @@ export interface KEditorProps {
   /** Bound value via `v-model`. Format follows `format` (html string by default). */
   modelValue?: string | JSONContent;
   /** Uncontrolled initial content, used when `modelValue` is not bound. */
-  defaultValue?: string | JSONContent;
+  value?: string | JSONContent;
   /** Format of the bound value. Defaults to "html". */
   format?: EditorOutputFormat;
   /** Placeholder text. Changing it later rebuilds the editor instance. */
@@ -99,6 +96,10 @@ export interface KEditorProps {
    * Accepts built-in item names and `CustomToolbarItem` objects in any mix.
    */
   toolbar?: ToolbarEntry[] | false;
+  preset?: EditorPreset;
+  bubbleMenu?: boolean | ToolbarEntry[];
+  slashCommand?: boolean;
+  sticky?: boolean;
   /** Show the footer character counter. Automatically shown when `maxLength` is set. */
   showCount?: boolean;
   locale?: EditorLocaleInput;
@@ -163,22 +164,19 @@ export const editorEmits = {
 interface LinkPanelState {
   href: string;
   text: string;
-  top: number;
-  left: number;
+  anchor: HTMLElement;
   canRemove: boolean;
 }
 
 interface ColorPanelState {
   kind: ColorPanelKind;
-  top: number;
-  left: number;
+  anchor: HTMLElement;
   current: string | null;
 }
 
 interface AIPanelState {
   prompt: string;
-  top: number;
-  left: number;
+  anchor: HTMLElement;
   status: "idle" | "loading" | "error";
   error?: string;
 }
@@ -219,12 +217,17 @@ export const KEditor = defineComponent({
   name: "KEditor",
   props: {
     modelValue: { type: [String, Object] as PropType<string | JSONContent>, default: undefined },
-    defaultValue: { type: [String, Object] as PropType<string | JSONContent>, default: undefined },
+    value: { type: [String, Object] as PropType<string | JSONContent>, default: undefined },
     format: { type: String as PropType<EditorOutputFormat>, default: "html" },
     placeholder: { type: String, default: undefined },
+    readonly:Boolean,
     readOnly: { type: Boolean, default: false },
     disabled: { type: Boolean, default: false },
     maxLength: { type: Number, default: undefined },
+    preset: {type:String as PropType<EditorPreset>, default:"standard"},
+    sticky:Boolean,
+    bubbleMenu:[Boolean,Array] as PropType<boolean | ToolbarEntry[]>,
+    slashCommand:Boolean,
     toolbar: {
       type: [Array, Boolean] as PropType<ToolbarEntry[] | false>,
       default: undefined,
@@ -262,9 +265,12 @@ export const KEditor = defineComponent({
   setup(props, { emit, expose }) {
     const tick = ref(0);
     const locale = computed(() => resolveLocale(props.locale));
-    const placeholderText = computed(() => props.placeholder ?? resolveLocale(props.locale).placeholder);
-    const initialContent = props.modelValue ?? props.defaultValue ?? "";
+    const placeholderText = computed(
+      () => props.placeholder ?? resolveLocale(props.locale).placeholder,
+    );
+    const initialContent = props.modelValue ?? props.value ?? "";
 
+    const history=createColorHistory();
     const rootRef = ref<HTMLElement | null>(null);
     const panelRef = ref<HTMLElement | null>(null);
     const colorPanelRef = ref<HTMLElement | null>(null);
@@ -286,6 +292,7 @@ export const KEditor = defineComponent({
     // -----------------------------------------------------------------------
     const buildEditorOptions = (content: string | JSONContent) => ({
       extensions: createEditorExtensions({
+        runtime: () => ({placeholder: placeholderText.value, maxLength: props.maxLength}),
         placeholder: placeholderText.value,
         maxLength: props.maxLength,
         highlighter: props.highlight,
@@ -303,7 +310,8 @@ export const KEditor = defineComponent({
           : undefined,
       }),
       content,
-      editable: !(props.readOnly || props.disabled),
+      contentType:typeof content==="string" && props.format==="markdown"?"markdown" as const:undefined,
+      editable: !((props.readOnly || props.readonly) || props.disabled),
       enableInputRules: props.markdownShortcuts !== false,
       enablePasteRules: props.markdownShortcuts !== false,
       autofocus: props.autofocus ? ("end" as const) : false,
@@ -326,16 +334,8 @@ export const KEditor = defineComponent({
     });
 
     const emitChange = (editor: Editor) => {
-      const html = editor.getHTML();
-      const json = editor.getJSON();
-      const payload: EditorChangePayload = {
-        html,
-        json,
-        text: editor.getText(),
-        editor,
-        schemaVersion: EDITOR_SCHEMA_VERSION,
-      };
-      const value = props.format === "json" ? json : html;
+      const payload = createChangePayload(editor);
+      const value = props.format==="markdown"?editor.getMarkdown():props.format === "json" ? payload.json : payload.html;
       lastEmittedValue = value;
       emit("update:modelValue", value);
       emit("change", value, payload);
@@ -346,8 +346,7 @@ export const KEditor = defineComponent({
     const rebuildSignature = computed(() => {
       const collab = props.collab;
       return [
-        placeholderText.value,
-        props.maxLength ?? "",
+
         idOf(props.highlight),
         props.markdownShortcuts !== false ? "1" : "0",
         props.pasteClean !== false ? "1" : "0",
@@ -372,7 +371,7 @@ export const KEditor = defineComponent({
     const rebuildEditor = () => {
       const current = editor.value;
       if (!current || current.isDestroyed) return;
-      const content = props.format === "json" ? current.getJSON() : current.getHTML();
+      const content = serializeContent(current,props.format);
       closeAllPanels();
       current.destroy();
       editor.value = new VueTipTapEditor(buildEditorOptions(content));
@@ -396,8 +395,8 @@ export const KEditor = defineComponent({
       if (!root) return;
       colorPanel.value = null;
       const draft = getLinkDraft(current);
-      const position = getLinkPanelPosition(root, anchor, 288, 208);
-      linkPanel.value = { ...draft, ...position, canRemove: !!getLinkInfo(current) };
+
+      linkPanel.value = { ...draft, anchor, canRemove: !!getLinkInfo(current) };
       nextTick(() => {
         const input = panelRef.value?.querySelector<HTMLInputElement>('[data-field="href"]');
         input?.focus();
@@ -432,11 +431,11 @@ export const KEditor = defineComponent({
       if (!root) return;
       linkPanel.value = null;
       const state = getColorState(current);
-      const position = getLinkPanelPosition(root, anchor, 258, 400);
+
       colorPanel.value = {
         kind,
-        ...position,
-        current: kind === "text" ? state.text : state.background,
+        anchor,
+        current: (kind === "text" ? state.text : state.background) ?? history.last(kind) ?? null,
       };
       nextTick(() => colorPanelRef.value?.focus());
     };
@@ -444,9 +443,10 @@ export const KEditor = defineComponent({
     const applyPanelColor = (color: string | null, close: boolean) => {
       const panel = colorPanel.value;
       const current = editor.value;
-      if (!panel || !current) return;
+      if (!panel || !current?.isEditable) return;
       applyingPanelColor = true;
       try {
+        if(color) history.remember(panel.kind,color);
         applyColor(current, panel.kind, color, { focus: close });
         if (!color) removeEmptyTextStyle(current);
       } finally {
@@ -482,9 +482,9 @@ export const KEditor = defineComponent({
       linkPanel.value = null;
       colorPanel.value = null;
       const suite = locale.value;
-      const position = getLinkPanelPosition(root, anchor, 320, 232);
+
       aiPanel.value = {
-        ...position,
+        anchor,
         prompt: props.ai.prompt ?? suite.aiPromptDefault,
         status: "idle",
       };
@@ -502,6 +502,8 @@ export const KEditor = defineComponent({
       if (!panel || !current || !ai || panel.status === "loading") return;
       const controller = new AbortController();
       aiController = controller;
+      const tracked = trackEditorRange(current);
+      controller.signal.addEventListener("abort", tracked.dispose, { once: true });
       const prepared = createAIRequest(current, panel.prompt.trim(), controller.signal);
       aiPanel.value = { ...panel, status: "loading", error: undefined };
       try {
@@ -515,7 +517,8 @@ export const KEditor = defineComponent({
           };
           return;
         }
-        if (applyAIResult(current, { from: prepared.from, to: prepared.to }, result)) {
+        const range = tracked.read();
+        if (range && applyAIResult(current, range, result)) {
           aiController = undefined;
           closeAIPanel(false);
         } else {
@@ -533,6 +536,7 @@ export const KEditor = defineComponent({
             : resolveLocale(props.locale).aiFailed;
         if (aiPanel.value) aiPanel.value = { ...aiPanel.value, status: "error", error: message };
       } finally {
+        tracked.dispose();
         if (aiController === controller) aiController = undefined;
       }
     };
@@ -667,7 +671,7 @@ export const KEditor = defineComponent({
       }
       if (
         colorPanel.value &&
-        !closest(".k-editor-color-panel") &&
+        !isColorPanelTarget(colorPanelRef.value, target) &&
         !closest('[data-item="textColor"]') &&
         !closest('[data-item="backgroundColor"]')
       ) {
@@ -722,23 +726,33 @@ export const KEditor = defineComponent({
         const current = editor.value;
         if (!current || value === undefined) return;
         if (value === lastEmittedValue) return;
-        const currentValue = props.format === "json" ? current.getJSON() : current.getHTML();
+        const currentValue = serializeContent(current,props.format);
         if (contentEquals(value, currentValue)) {
           lastEmittedValue = value;
           return;
         }
-        current.commands.setContent(value, { emitUpdate: false });
+        current.commands.setContent(value, { emitUpdate: false,contentType:typeof value==="string" && props.format==="markdown"?"markdown":undefined });
         lastEmittedValue = value;
         tick.value += 1;
       },
     );
 
     watch(rebuildSignature, rebuildEditor);
+    watch(placeholderText, () => {
+      const current = editor.value;
+      if (current && !current.isDestroyed) current.view.updateState(current.state);
+    });
 
     watch(
-      () => [props.readOnly, props.disabled],
+      () => [(props.readOnly || props.readonly), props.disabled],
       () => {
-        editor.value?.setEditable(!(props.readOnly || props.disabled));
+        const editable = !((props.readOnly || props.readonly) || props.disabled);
+        editor.value?.setEditable(editable, false);
+        if (!editable) {
+          if (editor.value) cancelEditorUploads(editor.value);
+          closeAIPanel(false);
+          linkPanel.value = colorPanel.value = null;
+        }
       },
     );
 
@@ -747,11 +761,15 @@ export const KEditor = defineComponent({
       void tick.value;
       const items =
         props.toolbar === undefined
-          ? getDefaultToolbar({ imageUpload: !!props.upload, ai: !!props.ai })
+          ? getDefaultToolbar({ preset:props.preset, imageUpload: !!props.upload, ai: !!props.ai })
           : props.toolbar;
       return resolveToolbar(items);
     });
 
+    watch(() => [!!editor.value, props.toolbar, props.preset], (_,__,cleanup) => {
+      const stop=observeToolbar(rootRef.value);
+      if(stop) cleanup(stop);
+    }, {flush:"post"});
     const characterCount = computed(() => {
       void tick.value;
       return editor.value ? getCharacterCount(editor.value) : 0;
@@ -788,16 +806,15 @@ export const KEditor = defineComponent({
       clear: () => {
         editor.value?.commands.clearContent();
       },
+      getMarkdown:()=>editor.value?.getMarkdown()??"",
       getHTML: () => editor.value?.getHTML() ?? "",
       getJSON: () => editor.value?.getJSON() ?? emptyDoc(),
       getText: () => editor.value?.getText() ?? "",
       getCharacterCount: () => (editor.value ? getCharacterCount(editor.value) : 0),
-      setContent: (value, _format = "html") => {
+      setContent: (value, _format = props.format) => {
         const current = editor.value;
         if (!current) return;
-        current.commands.setContent(value, { emitUpdate: false });
-        if (props.format === "json") lastEmittedValue = current.getJSON();
-        else lastEmittedValue = current.getHTML();
+        current.commands.setContent(value, { emitUpdate: false,contentType:typeof value==="string" && _format==="markdown"?"markdown":undefined });
         tick.value += 1;
         emitChange(current);
       },
@@ -823,8 +840,6 @@ export const KEditor = defineComponent({
       requestAI: (target) => openAIPanel(target, anchor),
     });
 
-    const paletteFor = (kind: ColorPanelKind): readonly string[] =>
-      kind === "text" ? TEXT_COLOR_PALETTE : BACKGROUND_COLOR_PALETTE;
 
     const runToolbarItem = (
       item: ToolbarItemDescriptor,
@@ -844,6 +859,11 @@ export const KEditor = defineComponent({
       item.run(current, toolbarContextFor(current, anchor ?? rootRef.value ?? document.body));
     };
 
+    const toolsHost=ref<HTMLElement|null>(null);
+    watch(()=>[toolsHost.value, editor.value, props.preset,props.toolbar,props.locale,props.bubbleMenu,props.slashCommand],(_,__,cleanup)=>{
+      const current=editor.value;
+      if(current&&toolsHost.value&&!current.isDestroyed)cleanup(mountEditorTools(toolsHost.value,current,resolveLocale(props.locale),{full:props.preset==="full"&&props.toolbar===undefined,english:props.locale==="en-US",bubbleMenu:props.bubbleMenu,slashCommand:props.slashCommand},runToolbarItem))
+    },{flush:"post"});
     return () => {
       const current = editor.value;
       const suite = locale.value;
@@ -851,7 +871,7 @@ export const KEditor = defineComponent({
       const panel = linkPanel.value;
       const palette = colorPanel.value;
       const ai = aiPanel.value;
-      const editable = !props.readOnly && !props.disabled;
+      const editable = !(props.readOnly || props.readonly) && !props.disabled;
 
       return (
         <div
@@ -861,8 +881,9 @@ export const KEditor = defineComponent({
           class={[
             "k-editor",
             {
+              "is-sticky":props.sticky,
               "is-disabled": props.disabled,
-              "is-readonly": props.readOnly,
+              "is-readonly": (props.readOnly || props.readonly),
               "is-fullscreen": isFullscreen.value,
               "is-dark": props.theme === "dark",
               "is-light": props.theme === "light",
@@ -881,9 +902,7 @@ export const KEditor = defineComponent({
                     const label = item.custom
                       ? (item.label ?? item.name)
                       : suite[
-                          state.active && item.activeLabelKey
-                            ? item.activeLabelKey
-                            : item.labelKey!
+                          state.active && item.activeLabelKey ? item.activeLabelKey : item.labelKey!
                         ];
                     const icon = state.active && item.activeIcon ? item.activeIcon : item.icon;
                     const iconPaths = resolveToolbarIconPaths(icon, item.svgPath);
@@ -922,6 +941,7 @@ export const KEditor = defineComponent({
                   })}
                 </div>
               ))}
+              <button type="button" class="k-editor-toolbar-item k-editor-more" hidden disabled={props.disabled} aria-label={suite.more} aria-expanded="false" onMousedown={(event)=>event.preventDefault()}>•••</button>
             </div>
           )}
           {current && tableInfo.value && editable && (
@@ -959,10 +979,7 @@ export const KEditor = defineComponent({
                 options={getCodeLanguageOptions(codeInfo.value.language)}
                 clearable={false}
                 onUpdate:modelValue={(value: unknown) => {
-                  setCodeBlockLanguage(
-                    current,
-                    String(Array.isArray(value) ? value[0] : value),
-                  );
+                  setCodeBlockLanguage(current, String(Array.isArray(value) ? value[0] : value));
                 }}
               />
               <Button
@@ -1046,9 +1063,7 @@ export const KEditor = defineComponent({
                     }}
                   />
                 </span>
-                <span class="k-editor-image-value">
-                  {getImageWidthPercent(imageInfo.value)}%
-                </span>
+                <span class="k-editor-image-value">{getImageWidthPercent(imageInfo.value)}%</span>
               </label>
               <Button
                 size="small"
@@ -1115,14 +1130,14 @@ export const KEditor = defineComponent({
             />
           )}
           {panel && current && (
-            <div
+            <Popup open raw trigger="manual" placement="bottom-left" offset={4} closeOnOutsideClick={false} closeOnEscape={false} getPopupContainer={() => rootRef.value} target={panel.anchor} overlay={<div
               ref={(el: unknown) => {
                 panelRef.value = el instanceof HTMLElement ? el : null;
               }}
               class="k-editor-link-panel"
               role="dialog"
               aria-label={suite.linkPanel}
-              style={{ top: `${panel.top}px`, left: `${panel.left}px` }}
+
               onKeydown={onPanelKeydown}
             >
               <label class="k-editor-link-field">
@@ -1182,10 +1197,10 @@ export const KEditor = defineComponent({
                   {suite.linkCancel}
                 </Button>
               </div>
-            </div>
+            </div>} />
           )}
           {palette && current && (
-            <div
+            <Popup open raw trigger="manual" placement="bottom-left" offset={4} closeOnOutsideClick={false} closeOnEscape={false} getPopupContainer={() => rootRef.value} target={palette.anchor} overlay={<div
               ref={(el: unknown) => {
                 colorPanelRef.value = el instanceof HTMLElement ? el : null;
               }}
@@ -1193,7 +1208,7 @@ export const KEditor = defineComponent({
               role="dialog"
               aria-label={palette.kind === "text" ? suite.textColor : suite.backgroundColor}
               tabindex={-1}
-              style={{ top: `${palette.top}px`, left: `${palette.left}px` }}
+
               onKeydown={(event: KeyboardEvent) => {
                 if (event.key === "Escape") {
                   event.preventDefault();
@@ -1207,10 +1222,12 @@ export const KEditor = defineComponent({
               </span>
               <ColorPickerPanel
                 modelValue={palette.current ?? "#000000"}
-                presets={[...paletteFor(palette.kind)]}
-                mode="hex"
+                presets={history.palette(palette.kind)}
+
                 disabledAlpha
-                onChange={(color: string) => applyPanelColor(color, false)}
+                onChange={(color: string) =>
+                  isColorEdit(colorPanelRef.value, color) && applyPanelColor(color, false)
+                }
               />
               <div class="k-editor-color-footer">
                 <Button
@@ -1230,17 +1247,17 @@ export const KEditor = defineComponent({
                   {suite.colorDone}
                 </Button>
               </div>
-            </div>
+            </div>} />
           )}
           {ai && current && (
-            <div
+            <Popup open raw trigger="manual" placement="bottom-left" offset={4} closeOnOutsideClick={false} closeOnEscape={false} getPopupContainer={() => rootRef.value} target={ai.anchor} overlay={<div
               ref={(el: unknown) => {
                 aiPanelRef.value = el instanceof HTMLElement ? el : null;
               }}
               class="k-editor-link-panel k-editor-ai-panel"
               role="dialog"
               aria-label={suite.aiPanel}
-              style={{ top: `${ai.top}px`, left: `${ai.left}px` }}
+
               onKeydown={onAIPanelKeydown}
             >
               <label class="k-editor-link-field">
@@ -1264,7 +1281,7 @@ export const KEditor = defineComponent({
                   role={ai.status === "error" ? "alert" : "status"}
                   aria-live="polite"
                 >
-                  {ai.status === "loading" ? suite.aiLoading : ai.error ?? suite.aiFailed}
+                  {ai.status === "loading" ? suite.aiLoading : (ai.error ?? suite.aiFailed)}
                 </div>
               )}
               <div class="k-editor-link-actions">
@@ -1287,8 +1304,9 @@ export const KEditor = defineComponent({
                   {suite.aiCancel}
                 </Button>
               </div>
-            </div>
+            </div>} />
           )}
+          {editable && current && <div class="k-editor-tools-host" ref={toolsHost}/> }
           <div class="k-editor-content">
             <EditorContent editor={current} />
           </div>

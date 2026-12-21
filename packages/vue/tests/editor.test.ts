@@ -88,7 +88,7 @@ describe("KEditor (Vue)", () => {
     const wrapper = mountEditor({
       format: "json",
       modelValue: undefined,
-      defaultValue: "<p>json</p>",
+      value: "<p>json</p>",
     });
     await nextTick();
     await nextTick();
@@ -137,7 +137,7 @@ describe("KEditor link panel (Vue)", () => {
     (wrapper.find(`input[data-field="${field}"]`).element as HTMLInputElement).value;
 
   it("opens from the toolbar with selected text and applies a normalized link", async () => {
-    const wrapper = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
+    const wrapper = mountEditor({ modelValue: undefined, value: "<p>hello</p>" });
     const handle = await ready(wrapper);
     handle.editor!.commands.setTextSelection({ from: 1, to: 6 });
     await nextTick();
@@ -161,7 +161,7 @@ describe("KEditor link panel (Vue)", () => {
   });
 
   it("submits with Enter and cancels with Escape", async () => {
-    const wrapper = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
+    const wrapper = mountEditor({ modelValue: undefined, value: "<p>hello</p>" });
     const handle = await ready(wrapper);
     handle.editor!.commands.setTextSelection({ from: 1, to: 6 });
     await nextTick();
@@ -187,7 +187,7 @@ describe("KEditor link panel (Vue)", () => {
   it("edits an existing link in place and removes it from the panel", async () => {
     const wrapper = mountEditor({
       modelValue: undefined,
-      defaultValue: '<p>before <a href="https://old.test">old</a> after</p>',
+      value: '<p>before <a href="https://old.test">old</a> after</p>',
     });
     const handle = await ready(wrapper);
     handle.editor!.commands.setTextSelection(9);
@@ -215,7 +215,7 @@ describe("KEditor link panel (Vue)", () => {
   });
 
   it("inserts a new link at a collapsed cursor", async () => {
-    const wrapper = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
+    const wrapper = mountEditor({ modelValue: undefined, value: "<p>hello</p>" });
     const handle = await ready(wrapper);
     handle.editor!.commands.setTextSelection(6);
     await nextTick();
@@ -232,7 +232,7 @@ describe("KEditor link panel (Vue)", () => {
   });
 
   it("keeps the panel open for unsafe hrefs and toggles on the toolbar button", async () => {
-    const wrapper = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
+    const wrapper = mountEditor({ modelValue: undefined, value: "<p>hello</p>" });
     const handle = await ready(wrapper);
     handle.editor!.commands.setTextSelection({ from: 1, to: 6 });
     await nextTick();
@@ -249,7 +249,7 @@ describe("KEditor link panel (Vue)", () => {
   });
 
   it("closes when clicking outside the panel", async () => {
-    const wrapper = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
+    const wrapper = mountEditor({ modelValue: undefined, value: "<p>hello</p>" });
     await ready(wrapper);
     await openPanel(wrapper);
     expect(wrapper.find('[role="dialog"]').exists()).toBe(true);
@@ -262,7 +262,7 @@ describe("KEditor link panel (Vue)", () => {
     const requestLink = vi.fn();
     const wrapper = mountEditor({
       modelValue: undefined,
-      defaultValue: "<p>hello</p>",
+      value: "<p>hello</p>",
       requestLink,
     });
     const handle = await ready(wrapper);
@@ -287,7 +287,7 @@ describe("KEditor image upload (Vue)", () => {
   };
 
   it("shows the image item only when upload is configured", async () => {
-    const plain = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
+    const plain = mountEditor({ modelValue: undefined, value: "<p>hello</p>" });
     await flush();
     expect(plain.find('button[aria-label="图片"]').exists()).toBe(false);
     expect(plain.findAll(".k-editor-toolbar-group")).toHaveLength(12);
@@ -295,7 +295,7 @@ describe("KEditor image upload (Vue)", () => {
 
     const withUpload = mountEditor({
       modelValue: undefined,
-      defaultValue: "<p>hello</p>",
+      value: "<p>hello</p>",
       upload: async () => "https://cdn.test/a.png",
     });
     await flush();
@@ -310,7 +310,7 @@ describe("KEditor image upload (Vue)", () => {
   it("passes accept and multiple through to the file input", async () => {
     const wrapper = mountEditor({
       modelValue: undefined,
-      defaultValue: "<p>hello</p>",
+      value: "<p>hello</p>",
       upload: async () => "https://cdn.test/a.png",
       accept: ".png,.webp",
       maxSize: 10,
@@ -328,7 +328,7 @@ describe("KEditor image upload (Vue)", () => {
     });
     const wrapper = mountEditor({
       modelValue: undefined,
-      defaultValue: "<p>hello</p>",
+      value: "<p>hello</p>",
       upload,
     });
     await flush();
@@ -356,7 +356,7 @@ describe("KEditor image upload (Vue)", () => {
     const upload = vi.fn(async () => "https://cdn.test/nope.png");
     const wrapper = mountEditor({
       modelValue: undefined,
-      defaultValue: "<p>hello</p>",
+      value: "<p>hello</p>",
       upload,
     });
     await flush();
@@ -379,7 +379,7 @@ describe("KEditor image upload (Vue)", () => {
     const upload = vi.fn(async () => "https://cdn.test/pasted.png");
     const wrapper = mountEditor({
       modelValue: undefined,
-      defaultValue: "<p>hello</p>",
+      value: "<p>hello</p>",
       upload,
     });
     await flush();
@@ -399,7 +399,7 @@ describe("KEditor image upload (Vue)", () => {
   it("disables an explicitly requested image item when upload is missing", async () => {
     const wrapper = mountEditor({
       modelValue: undefined,
-      defaultValue: "<p>hello</p>",
+      value: "<p>hello</p>",
       toolbar: ["bold", "image"],
     });
     await flush();
@@ -424,7 +424,7 @@ describe("KEditor table (Vue)", () => {
   };
 
   it("inserts a table from the toolbar and shows the contextual table bar", async () => {
-    const wrapper = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
+    const wrapper = mountEditor({ modelValue: undefined, value: "<p>hello</p>" });
     const handle = await ready(wrapper);
     handle.editor!.commands.setTextSelection(6);
     await nextTick();
@@ -462,7 +462,7 @@ describe("KEditor table (Vue)", () => {
   });
 
   it("runs row, column and table actions from the bar", async () => {
-    const wrapper = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
+    const wrapper = mountEditor({ modelValue: undefined, value: "<p>hello</p>" });
     const handle = await ready(wrapper);
     handle.editor!.commands.setTextSelection(6);
     await nextTick();
@@ -497,7 +497,7 @@ describe("KEditor table (Vue)", () => {
   it("disables deleting the last row or column in a single-cell table", async () => {
     const wrapper = mountEditor({
       modelValue: undefined,
-      defaultValue:
+      value:
         '<table class="k-editor-table"><tbody><tr><td><p>only</p></td></tr></tbody></table>',
     });
     const handle = await ready(wrapper);
@@ -541,7 +541,7 @@ describe("KEditor code block (Vue)", () => {
 
   it("renders highlighted tokens and lets the language bar change language", async () => {
     const content = '<pre><code class="language-javascript">const answer = 42;</code></pre>';
-    const wrapper = mountEditor({ modelValue: undefined, defaultValue: content });
+    const wrapper = mountEditor({ modelValue: undefined, value: content });
     const handle = await ready(wrapper);
     expect(wrapper.find(".ProseMirror .k-editor-token-keyword").text()).toBe("const");
     expect(wrapper.find(".ProseMirror .k-editor-token-number").text()).toBe("42");
@@ -589,7 +589,7 @@ describe("KEditor code block (Vue)", () => {
   });
 
   it("toggles a code block from the toolbar", async () => {
-    const wrapper = mountEditor({ modelValue: undefined, defaultValue: "<p>hello</p>" });
+    const wrapper = mountEditor({ modelValue: undefined, value: "<p>hello</p>" });
     const handle = await ready(wrapper);
     handle.editor!.commands.selectAll();
     await nextTick();
@@ -608,13 +608,13 @@ describe("KEditor code block (Vue)", () => {
 
   it("hides the code bar in read-only and disabled states but keeps highlights", async () => {
     const content = '<pre><code class="language-javascript">const a = 1;</code></pre>';
-    const readOnly = mountEditor({ modelValue: undefined, defaultValue: content, readOnly: true });
+    const readOnly = mountEditor({ modelValue: undefined, value: content, readOnly: true });
     await ready(readOnly);
     await selectText(readOnly.vm as unknown as KEditorHandle, "const a = 1;");
     expect(readOnly.find(".k-editor-code-bar").exists()).toBe(false);
     expect(readOnly.find(".ProseMirror .k-editor-token-keyword").text()).toBe("const");
 
-    const disabled = mountEditor({ modelValue: undefined, defaultValue: content, disabled: true });
+    const disabled = mountEditor({ modelValue: undefined, value: content, disabled: true });
     await ready(disabled);
     await selectText(disabled.vm as unknown as KEditorHandle, "const a = 1;");
     expect(disabled.find(".k-editor-code-bar").exists()).toBe(false);
@@ -623,7 +623,7 @@ describe("KEditor code block (Vue)", () => {
   it("supports custom highlighters and shows unknown languages as options", async () => {
     const rust = mountEditor({
       modelValue: undefined,
-      defaultValue: '<pre><code class="language-rust">fn main() {}</code></pre>',
+      value: '<pre><code class="language-rust">fn main() {}</code></pre>',
     });
     const rustHandle = await ready(rust);
     await selectText(rustHandle, "fn main() {}");
@@ -637,7 +637,7 @@ describe("KEditor code block (Vue)", () => {
 
     const custom = mountEditor({
       modelValue: undefined,
-      defaultValue: '<pre><code class="language-javascript">hello</code></pre>',
+      value: '<pre><code class="language-javascript">hello</code></pre>',
       highlight: (code: string, language: string) =>
         language === "javascript"
           ? [{ text: code, type: "keyword" }]
@@ -733,14 +733,14 @@ describe("KEditor fullscreen and markdown shortcuts (Vue)", () => {
   });
 
   it("turns typed markdown into formatted content by default", async () => {
-    const heading = mountEditor({ modelValue: undefined, defaultValue: "<p></p>" });
+    const heading = mountEditor({ modelValue: undefined, value: "<p></p>" });
     const headingHandle = await ready(heading);
     headingHandle.editor!.commands.setTextSelection(1);
     typeText(headingHandle, "## Title ");
     expect(headingHandle.editor!.isActive("heading", { level: 2 })).toBe(true);
     expect(headingHandle.getHTML()).toContain("Title");
 
-    const inline = mountEditor({ modelValue: undefined, defaultValue: "<p></p>" });
+    const inline = mountEditor({ modelValue: undefined, value: "<p></p>" });
     const inlineHandle = await ready(inline);
     inlineHandle.editor!.commands.setTextSelection(1);
     typeText(inlineHandle, "**bold** ++under++ [KUI](https://k-ui.cn)");
@@ -754,7 +754,7 @@ describe("KEditor fullscreen and markdown shortcuts (Vue)", () => {
   it("keeps markdown literal when markdownShortcuts is false", async () => {
     const wrapper = mountEditor({
       modelValue: undefined,
-      defaultValue: "<p></p>",
+      value: "<p></p>",
       markdownShortcuts: false,
     });
     const handle = await ready(wrapper);
@@ -769,7 +769,7 @@ describe("KEditor fullscreen and markdown shortcuts (Vue)", () => {
   });
 
   it("sanitizes external HTML pastes before parsing", async () => {
-    const wrapper = mountEditor({ modelValue: undefined, defaultValue: "<p></p>" });
+    const wrapper = mountEditor({ modelValue: undefined, value: "<p></p>" });
     const handle = await ready(wrapper);
     handle.editor!.commands.setTextSelection(1);
     pasteHTML(
@@ -789,7 +789,7 @@ describe("KEditor fullscreen and markdown shortcuts (Vue)", () => {
   it("bypasses paste cleaning when pasteClean is false", async () => {
     const wrapper = mountEditor({
       modelValue: undefined,
-      defaultValue: "<p></p>",
+      value: "<p></p>",
       pasteClean: false,
     });
     const handle = await ready(wrapper);

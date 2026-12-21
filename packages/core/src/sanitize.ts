@@ -126,6 +126,12 @@ function sanitizeStyle(raw: string): string {
     const property = part.slice(0, separator).trim().toLowerCase();
     const value = part.slice(separator + 1).trim();
     if (!property || !value) continue;
+    if ((property==="font-family" && /^(Arial|Georgia|monospace|serif|sans-serif)$/i.test(value)) ||
+      (property==="line-height" && /^(1|1.5|2|2.5)$/.test(value)) ||
+      (property==="vertical-align" && /^(top|middle|bottom)$/.test(value)) ||
+      (["margin-bottom","font-size"].includes(property)&&/^\d{1,3}px$/.test(value))){
+        declarations.push(property+": "+value); continue;
+    }
     if (
       property !== "text-align" &&
       property !== "margin-left" &&

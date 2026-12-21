@@ -6,7 +6,7 @@ export {
 export { ToolbarIcon } from "./icons";
 export { createLocalCollabNetwork } from "@kui-editor/core";
 export type {
-  KEditorHandle,
+  EditorPreset, KEditorHandle,
   Editor,
   EditorChangePayload,
   JSONContent,
@@ -30,3 +30,5 @@ export type {
   LocalCollabNetwork,
   LocalCollabPeer,
 } from "@kui-editor/core";
+
+export { EditorViewer } from "./EditorViewer";

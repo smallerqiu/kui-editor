@@ -71,3 +71,36 @@ export function removeEmptyTextStyle(editor: Editor): void {
   const commands = editor.commands as unknown as { removeEmptyTextStyle?: () => boolean };
   commands.removeEmptyTextStyle?.();
 }
+
+// The mode Select portals its options to body, outside the editor dialog.
+export function isColorPanelTarget(panel: HTMLElement | null, target: Element | null) {
+  if (!panel || !target?.closest) return false;
+  return (
+    panel.contains(target) ||
+    Boolean(
+      panel.querySelector(".k-color-picker-mode .k-select-opened") &&
+      target.closest(".k-select-dropdown"),
+    )
+  );
+}
+
+// A mode switch emits the same color in the new format before the picker re-renders.
+export function isColorEdit(panel: HTMLElement | null, color: string) {
+  const mode = panel?.querySelector(".k-color-picker-mode");
+  if (!mode) return true;
+  const format = color.startsWith("#") ? "hex" : color.startsWith("rgb") ? "rgb" : "hsl";
+  return mode.classList.contains("k-color-picker-" + format);
+}
+
+export function createColorHistory(){
+ const recent = { text: [] as string[], background: [] as string[] };
+ return {
+  remember(kind: "text"|"background",color:string){
+    recent[kind]=[color,...recent[kind].filter(item=>item!==color)].slice(0,6);
+  },
+  last(kind: "text"|"background"){return recent[kind][0]},
+  palette(kind: "text"|"background"){
+    return Array.from(new Set([...recent[kind],...(kind==="text"?TEXT_COLOR_PALETTE:BACKGROUND_COLOR_PALETTE)]));
+  }
+ }
+}

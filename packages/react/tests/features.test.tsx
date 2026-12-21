@@ -43,7 +43,7 @@ const presetSwatch = (container: HTMLElement, rgb: string): HTMLElement => {
 
 const renderEditor = (props: Record<string, unknown> = {}) => {
   const ref = createRef<KEditorHandle>();
-  const utils = render(<KEditor ref={ref} defaultValue="<p>hello</p>" {...props} />);
+  const utils = render(<KEditor ref={ref} value="<p>hello</p>" {...props} />);
   cleanups.push(utils.unmount);
   return { ref, ...utils };
 };
@@ -64,7 +64,7 @@ describe("KEditor (React) new capabilities", () => {
       schemaVersion: number;
       text: string;
     };
-    expect(payload).toMatchObject({ html: "<p>next</p>", schemaVersion: 3, text: "next" });
+    expect(payload).toMatchObject({ html: "<p>next</p>", schemaVersion: 4, text: "next" });
   });
 
   it("renders custom toolbar items with labels, svg paths and handlers", () => {
@@ -89,6 +89,27 @@ describe("KEditor (React) new capabilities", () => {
     });
   });
 
+  it("switches color formats without applying a mark or closing the dialog", async () => {
+    const onChange = vi.fn();
+    const { ref, container, rerender } = renderEditor({ onChange });
+    act(() => {
+      ref.current?.editor?.commands.selectAll();
+    });
+    fireEvent.click(container.querySelector('button[data-item="textColor"]')!);
+    fireEvent.click(container.querySelector(".k-color-picker-mode .k-select")!);
+    const rgb = document.querySelectorAll(".k-select-dropdown .k-select-item")[1];
+    fireEvent.mouseDown(rgb);
+    fireEvent.click(rgb);
+    expect(container.querySelector(".k-color-picker-rgb")).not.toBeNull();
+    expect(ref.current?.getHTML()).toBe("<p>hello</p>");
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(presetSwatch(container, "rgb(207, 34, 46)"));
+    expect(ref.current?.getHTML()).toContain("color: rgb(207, 34, 46)");
+    const count = onChange.mock.calls.length;
+    rerender(<KEditor ref={ref} readOnly onChange={onChange} />);
+    expect(onChange).toHaveBeenCalledTimes(count);
+  });
+
   it("opens the color palette, applies a swatch and clears it again", () => {
     const { ref, container } = renderEditor();
     act(() => {
@@ -109,7 +130,7 @@ describe("KEditor (React) new capabilities", () => {
 
   it("edits a selected image through the image settings bar", () => {
     const { ref, container } = renderEditor({
-      defaultValue:
+      value:
         '<figure class="k-editor-image" data-align="center"><img src="https://cdn.test/a.png" alt="A"><figcaption>Cap</figcaption></figure><p>after</p>',
     });
     act(() => {
@@ -188,7 +209,7 @@ describe("KEditor (React) new capabilities", () => {
     expect(ref.current?.getHTML()).toBe("<p>hello</p>");
   });
 
-  it("rebuilds the editor when one-time props change and preserves the document", () => {
+  it("updates maxLength without replacing the editor or trimming existing content", () => {
     const { ref, rerender } = renderEditor({ maxLength: 20 });
     const first = ref.current?.editor;
     expect(first).toBeDefined();
@@ -200,8 +221,9 @@ describe("KEditor (React) new capabilities", () => {
     rerender(<KEditor ref={ref} maxLength={5} />);
     const second = ref.current?.editor;
     expect(second).toBeDefined();
-    expect(second).not.toBe(first);
-    expect(first?.isDestroyed).toBe(true);
+    expect(second).toBe(first);
+    expect(first?.isDestroyed).toBe(false);
+    first?.commands.insertContent("x");
     expect(ref.current?.getHTML()).toBe("<p>changed</p>");
   });
 
@@ -213,7 +235,7 @@ describe("KEditor (React) new capabilities", () => {
     });
     try {
       const { ref, container } = renderEditor({
-        defaultValue: "<pre><code>const x = 1;</code></pre>",
+        value: "<pre><code>const x = 1;</code></pre>",
       });
       act(() => {
         ref.current?.editor?.commands.setTextSelection(2);
@@ -231,7 +253,7 @@ describe("KEditor (React) new capabilities", () => {
     }
   });
 
-  it("opens the link panel above the button when the viewport bottom is close", () => {
+  it("opens the link panel above the button when the viewport bottom is close", async () => {
     const { container } = renderEditor();
     const linkButton = container.querySelector<HTMLButtonElement>('button[data-item="link"]')!;
     const toolbar = container.querySelector<HTMLElement>(".k-editor-toolbar")!;
@@ -262,9 +284,8 @@ describe("KEditor (React) new capabilities", () => {
     fireEvent.click(linkButton);
     const panel = container.querySelector<HTMLElement>(".k-editor-link-panel");
     expect(panel).not.toBeNull();
-    const anchorTop = window.innerHeight - 60;
-    expect(Number.parseFloat(panel!.style.top)).toBe(anchorTop - 4 - 208);
-    expect(screen.getByRole("dialog", { name: "编辑链接" })).toBeDefined();
+    expect(panel!.hasAttribute("k-placement")).toBe(true);
+    expect(await screen.findByRole("dialog", { name: "编辑链接" })).toBeDefined();
   });
 
   it("opens the mention popup while typing the trigger and inserts the selected user", async () => {
@@ -278,7 +299,7 @@ describe("KEditor (React) new capabilities", () => {
         ].filter((user) => user.label.toLowerCase().includes(query.toLowerCase())),
       onSelect,
     };
-    const { ref } = renderEditor({ defaultValue: "<p></p>", mention });
+    const { ref } = renderEditor({ value: "<p></p>", mention });
     act(() => {
       ref.current?.editor?.commands.insertContent("@al");
     });

@@ -83,6 +83,7 @@ export const zhCNLocale: EditorLocale = {
   aiFailed: "生成失败，请重试",
   placeholder: "请输入内容…",
   characters: "字符",
+  more: "更多工具",
   toolbar: "格式工具栏",
 };
 
@@ -169,6 +170,7 @@ export const enUSLocale: EditorLocale = {
   aiFailed: "Generation failed, please try again",
   placeholder: "Type something…",
   characters: "characters",
+  more: "More tools",
   toolbar: "Formatting toolbar",
 };
 
